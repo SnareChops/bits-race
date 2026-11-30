@@ -2,13 +2,15 @@
 // Daily campaign tracker. Add the new day's row to daily.csv, then run: node analyze.js
 //   bits.csv   monthly totals, used for the months before daily.csv starts
 //   daily.csv  one row per day; "-" means no stream (0 bits)
-//   trend.html is rewritten on every run
+//   index.html is rewritten on every run
 const fs = require('fs');
 const path = require('path');
 
 const YEAR = 2026;
-// Profile images, embedded in trend.html so the page also works on its own.
+// Profile images, embedded in index.html so the page also works on its own.
 const AVATARS = { caseoh_: 'assets/caseoh.png', KokoNuts: 'assets/koko.avif' };
+// How a handle is written in sentences. Legends and data columns keep the handle itself.
+const SPOKEN = { caseoh_: 'Caseoh' };
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DAY_MS = 86400000;
 
@@ -78,7 +80,8 @@ if (names.length !== 2 || names.join() !== monthlyFile.names.join()) {
   throw new Error('daily.csv and bits.csv need the same two streamer columns, in the same order');
 }
 // The first column is the streamer being chased; the second is the campaign.
-const [RIVAL, US] = names;
+const spoken = names.map((n) => SPOKEN[n] ?? n);
+const [RIVAL, US] = spoken;
 const avatarData = names.map((name) => {
   const file = AVATARS[name] && path.join(__dirname, AVATARS[name]);
   if (!file || !fs.existsSync(file)) return null;
@@ -202,19 +205,23 @@ const perStream = share > 0 && left > 0 ? required / share : null;
 
 // ---------- verdict ----------
 const leader = gap > 0 ? RIVAL : US;
+const predicted = scenarios.find((c) => c.name.includes('base case'));
+const millions = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : fmt(n));
 const headline =
   left === 0
     ? gap === 0
       ? `Final: tied at ${fmt(total[0])}`
       : `Final: ${leader} wins ${YEAR} by ${fmt(Math.abs(gap))}`
-    : gap >= 0
-      ? `${US} needs ${fmt(gap + 1)} bits to pass ${RIVAL}, plus whatever ${RIVAL} adds from now`
-      : `${US} leads ${RIVAL} by ${fmt(-gap)}`;
+    : predicted.need > 0
+      ? `${US} needs about ${millions(predicted.need)} more bits by Dec 31 to ${gap >= 0 ? 'overtake' : 'finish ahead of'} ${RIVAL}`
+      : `${US} is projected to finish ahead of ${RIVAL}`;
+const headlineNote =
+  left === 0 ? '' : `Best guess from all ${YEAR} data: assumes ${RIVAL} keeps the same daily average through Dec 31.`;
 
 const findings = [];
 const change = gap - gapAt(asOf - 1);
 findings.push(
-  `${label(asOf)}: ${names.map((n, s) => `${n} ${todayRow.bits[s] === null ? 'did not stream' : `earned ${fmt(todayRow.bits[s])}`}`).join(', ')}. ` +
+  `${label(asOf)}: ${spoken.map((n, s) => `${n} ${todayRow.bits[s] === null ? 'did not stream' : `earned ${fmt(todayRow.bits[s])}`}`).join(', ')}. ` +
     (change === 0
       ? 'The gap did not change.'
       : `${change < 0 ? US : RIVAL} gained ${fmt(Math.abs(change))} on the day.`),
@@ -254,7 +261,7 @@ if (left > 0) {
 const conflicts = monthTotals
   .filter((t) => t.m >= first.m && monthRows.has(t.m))
   .flatMap((t) =>
-    names
+    spoken
       .map((name, s) => ({ month: MONTHS[t.m - 1], name, daily: t.bits[s], monthly: monthRows.get(t.m)[s] }))
       .filter((c) => c.daily !== c.monthly),
   );
@@ -264,6 +271,7 @@ const conflictText = conflicts.map(
 
 // ---------- terminal report ----------
 console.log(`\n${headline}`);
+if (headlineNote) console.log(headlineNote);
 console.log(`Data through ${label(asOf)}, ${daysText(left)} left\n`);
 for (const s of [0, 1]) console.log(`  ${names[s].padEnd(10)} ${fmt(total[s])}`);
 console.log(`  ${'gap'.padEnd(10)} ${fmt(Math.abs(gap))} (${gap === 0 ? 'tied' : `${leader} ahead`})\n`);
@@ -319,8 +327,13 @@ function frame(lo, hi) {
 }
 
 const card = (content, cls = '') => `<section class="card${cls}">${content}</section>`;
-const wrap = (title, note, svg) =>
-  card(`<h2>${esc(title)}</h2><p class="note">${esc(note)}</p><div class="scroll"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title)}">${svg}</svg></div>`);
+// A chart card, with a reading guide and what a good result for the campaign looks like underneath.
+const wrap = (title, svg, read, good) =>
+  card(
+    `<h2>${esc(title)}</h2><div class="scroll"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title)}">${svg}</svg></div>` +
+      `<p class="guide"><b>How to read it:</b> ${esc(read.filter(Boolean).join(' '))}</p>` +
+      `<p class="guide"><b>Good sign:</b> ${esc(good)}</p>`,
+  );
 
 // x scale over the days from daily.csv start to Dec 31.
 const dayX = (n) => L + ((n - first.n + 0.5) * (W - L - R)) / (YEAR_DAYS - first.n + 1);
@@ -384,8 +397,12 @@ function gapChart() {
   svg += `<text class="label" x="${dayX(asOf)}" y="${f.y(gap) + 18}" text-anchor="middle">${short(gap)}</text>`;
   return wrap(
     `${RIVAL}'s lead over ${US}`,
-    `Year-to-date gap. ${US} passes ${RIVAL} where the line drops below 0. Dashed: both keep their year-to-date daily averages.`,
     svg,
+    [
+      `The line is how many more bits ${RIVAL} has than ${US} in ${YEAR}, so 2M means he is 2 million ahead.`,
+      future.length > 0 && 'The dashed part is the best guess if both keep their year-to-date daily averages.',
+    ],
+    `The line goes down, meaning ${US} is catching up. At 0 they are tied, and below 0 she is in the lead.`,
   );
 }
 
@@ -412,7 +429,7 @@ function dailyChart() {
         clipped.push({ x: x + width / 2, v, s });
       }
     });
-    const tip = `${label(day.n)}: ${names.map((n, s) => `${n} ${day.bits[s] === null ? 'no stream' : fmt(day.bits[s])}`).join(', ')}`;
+    const tip = `${label(day.n)}: ${spoken.map((n, s) => `${n} ${day.bits[s] === null ? 'no stream' : fmt(day.bits[s])}`).join(', ')}`;
     svg += `<rect class="hit" x="${dayX(day.n) - slot / 2}" y="${T}" width="${slot}" height="${H - T - B}" data-tip="${esc(tip)}"/>`;
   });
   let lastX = -Infinity;
@@ -424,8 +441,13 @@ function dailyChart() {
   }
   return wrap(
     'Bits per day',
-    `No bar means no stream. Bars with a slash run past the top of the axis; their value is printed above.`,
     svg,
+    [
+      `Each bar is one day's bits: yellow is ${US}, orange is ${RIVAL}.`,
+      'No bar means no stream.',
+      clipped.length > 0 && 'A bar with a slash runs past the top of the graph, and its value is printed above it.',
+    ],
+    `Yellow bars taller than the orange bars beside them, or standing alone: ${US} closed the gap on those days.`,
   );
 }
 
@@ -454,8 +476,13 @@ function paceChart() {
   svg += endLabels(ends);
   return wrap(
     `Is ${US} on pace?`,
-    `On pace when the solid ${US} line is at or above the dashed line: bits per day needed to finish first, as calculated on each date.`,
     svg,
+    [
+      `Yellow is the average bits per day ${US} earned over the previous 7 days, starting on the 7th day of data.`,
+      `The dashed line is how many bits per day she needed from that date to finish first, assuming ${RIVAL} keeps his year-to-date average.`,
+      values.some((v) => v > f.max) && 'Values too large for the graph are held at the top.',
+    ],
+    'The yellow line is at or above the dashed line. A falling dashed line also means the target is getting easier.',
   );
 }
 
@@ -499,13 +526,20 @@ function seasonChart() {
   }
   for (const n of range(start, YEAR_DAYS)) {
     const [a, b] = [at(0, n), at(1, n)];
-    const tip = `${label(n)}${n > asOf ? ' (best guess)' : ''}: ${names[0]} ${fmt(a)}, ${names[1]} ${fmt(b)}, ${a >= b ? names[0] : names[1]} ahead by ${fmt(Math.abs(a - b))}`;
+    const tip = `${label(n)}${n > asOf ? ' (best guess)' : ''}: ${RIVAL} ${fmt(a)}, ${US} ${fmt(b)}, ${a >= b ? RIVAL : US} ahead by ${fmt(Math.abs(a - b))}`;
     svg += `<rect class="hit" x="${dayX(n) - slot / 2}" y="${T}" width="${slot}" height="${H - T - B}" data-tip="${esc(tip)}"/>`;
   }
   return wrap(
     'November and December: the race',
-    `${YEAR} total bits. Solid: actual. Dashed: best guess, with each streamer keeping their year-to-date daily average. Shading: the range from their weakest month’s pace to their best. The axis does not start at 0.`,
     svg,
+    [
+      `Each line is a streamer's total bits for ${YEAR}, day by day: yellow is ${US}, orange is ${RIVAL}.`,
+      'Solid dots are real data.',
+      left > 0 &&
+        'The dashed lines are the best guess if each keeps their year-to-date daily average, and the shading runs from their weakest month’s pace to their best.',
+      'The bottom of the graph is not 0.',
+    ],
+    `The space between the lines shrinks, and the yellow line ends above the orange one on Dec 31.${left > 0 ? ' Overlapping shading would mean a win is within reach of past monthly paces.' : ''}`,
   );
 }
 
@@ -531,12 +565,24 @@ function monthChart(title, cumulative) {
     if (dashed.length) svg += polyline([...solid.slice(-1), ...dashed].map((p) => p.at), `s${s} projected`);
     for (const p of pts) {
       const so = p.r.projected && p.r.actual ? ` (so far ${fmt(p.r.actual[s])} in the month)` : '';
-      svg += dot(...p.at, `s${s}${p.r.projected ? ' open' : ''}`, `${names[s]}, ${MONTHS[p.i]}${p.r.projected ? ' projected' : ''}: ${fmt(p.v)}${so}`);
+      svg += dot(...p.at, `s${s}${p.r.projected ? ' open' : ''}`, `${spoken[s]}, ${MONTHS[p.i]}${p.r.projected ? ' projected' : ''}: ${fmt(p.v)}${so}`);
     }
     ends.push({ y: pts.at(-1).at[1], text: `${names[s]} ${short(pts.at(-1).v)}` });
   });
   svg += endLabels(ends);
-  return wrap(title, 'Dashed with open dots: includes projected days at each streamer’s year-to-date daily average.', svg);
+  return wrap(
+    title,
+    svg,
+    [
+      cumulative
+        ? `Each point is a streamer's total bits from Jan 1 through that month: yellow is ${US}, orange is ${RIVAL}.`
+        : `Each point is the bits a streamer earned in that month alone: yellow is ${US}, orange is ${RIVAL}.`,
+      left > 0 && 'Dashed lines and open dots include days that have not happened yet, estimated from each year-to-date daily average.',
+    ],
+    cumulative
+      ? 'The two lines move closer together, and the yellow line finishes on top in December.'
+      : `The yellow point is above the orange one: ${US} earned more that month and gained ground.`,
+  );
 }
 
 // ---------- page ----------
@@ -560,7 +606,7 @@ const tiles = [
 const html = `<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${YEAR} bits: ${esc(names.join(' vs '))}</title>
+<title>${YEAR} bits: ${esc(spoken.join(' vs '))}</title>
 <style>
 /* KokoNuts theme: yellow leads, pink frames, on deep plum so the yellow stays readable. */
 :root { color-scheme: dark; --bg:#1b0f20; --card:#291a30; --ink:#fff6fb; --muted:#cdb6d4; --grid:#432f4b; --axis:#8f7597; --pink:#ec64ce; --yellow:#ffdb51; --on-yellow:#2a1530; --s0:#e06c00; --s1:var(--yellow); }
@@ -574,6 +620,7 @@ h2::after { content:""; display:block; width:36px; height:3px; margin-top:5px; b
 .pill { display:inline-block; margin:0; padding:2px 12px; border-radius:99px; background:var(--pink); color:var(--on-yellow); font-weight:700; font-size:12px; }
 .card { background:var(--card); border:1px solid var(--grid); border-radius:18px; padding:16px 18px; margin-top:16px; }
 .note { color:var(--muted); margin:6px 0; }
+.guide { color:var(--muted); font-size:12px; margin:8px 0 0; } .guide + .guide { margin-top:3px; } .guide b { color:var(--yellow); }
 ul { padding-left:20px; margin:0; } li { margin:3px 0; } li::marker { color:var(--pink); }
 .warn { border:2px dashed var(--pink); } .warn ul { margin-top:6px; }
 .tiles { display:flex; flex-wrap:wrap; gap:10px; margin-top:16px; }
@@ -609,7 +656,8 @@ tr:last-child td { border-bottom:0; }
 tr:hover td { background:rgba(236,100,206,.1); }
 #tip { position:fixed; display:none; pointer-events:none; background:var(--yellow); color:var(--on-yellow); font-weight:600; padding:5px 10px; border-radius:8px; font-size:12px; max-width:320px; }
 </style></head><body>
-<header>${avatar(1)}<div><h1>${esc(headline)}</h1>
+<header>${avatar(1)}<div><h1>${esc(headline)}</h1>${headlineNote ? `
+<p class="note">${esc(headlineNote)}</p>` : ''}
 <p class="pill">Data through ${label(asOf)}, ${YEAR} · ${daysText(left)} left</p></div></header>
 <div class="tiles">${tiles}</div>
 ${card(`<ul>${findings.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>`)}
@@ -659,6 +707,6 @@ document.addEventListener('pointermove', (e) => {
 </body></html>
 `;
 
-const out = path.join(__dirname, 'trend.html');
+const out = path.join(__dirname, 'index.html');
 fs.writeFileSync(out, html);
 console.log(`\nCharts written to ${out}`);
