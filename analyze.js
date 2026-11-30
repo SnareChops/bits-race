@@ -1,0 +1,664 @@
+#!/usr/bin/env node
+// Daily campaign tracker. Add the new day's row to daily.csv, then run: node analyze.js
+//   bits.csv   monthly totals, used for the months before daily.csv starts
+//   daily.csv  one row per day; "-" means no stream (0 bits)
+//   trend.html is rewritten on every run
+const fs = require('fs');
+const path = require('path');
+
+const YEAR = 2026;
+// Profile images, embedded in trend.html so the page also works on its own.
+const AVATARS = { caseoh_: 'assets/caseoh.png', KokoNuts: 'assets/koko.avif' };
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+const DAY_MS = 86400000;
+
+// Day of year, starting at 1 for January 1.
+const doy = (m, d) => (Date.UTC(YEAR, m - 1, d) - Date.UTC(YEAR, 0, 1)) / DAY_MS + 1;
+const YEAR_DAYS = doy(12, 31);
+const monthStart = (m) => doy(m, 1);
+const monthEnd = (m) => (m === 12 ? YEAR_DAYS : doy(m + 1, 1) - 1);
+const dateOf = (n) => new Date(Date.UTC(YEAR, 0, n));
+const label = (n) => `${MONTHS[dateOf(n).getUTCMonth()]} ${dateOf(n).getUTCDate()}`;
+
+const sum = (a) => a.reduce((x, y) => x + y, 0);
+const mean = (a) => sum(a) / a.length;
+const median = (a) => {
+  if (!a.length) return 0;
+  const s = [...a].sort((x, y) => x - y);
+  const h = s.length >> 1;
+  return s.length % 2 ? s[h] : (s[h - 1] + s[h]) / 2;
+};
+const fmt = (n) => Math.round(n).toLocaleString('en-US');
+const daysText = (n) => `${n} day${n === 1 ? '' : 's'}`;
+const signed = (n) => `${n >= 0 ? '+' : '-'}${fmt(Math.abs(n))}`;
+const short = (n) => {
+  const a = Math.abs(n);
+  if (a >= 1e6) return `${+(n / 1e6).toFixed(2)}M`;
+  if (a >= 1e3) return `${+(n / 1e3).toFixed(0)}k`;
+  return `${Math.round(n)}`;
+};
+
+// ---------- input ----------
+function readCsv(file) {
+  const lines = fs.readFileSync(path.join(__dirname, file), 'utf8').split(/\r?\n/);
+  const header = lines[0].split(',').map((c) => c.trim());
+  const body = lines
+    .map((text, i) => ({ cells: text.split(',').map((c) => c.trim()), at: `${file} line ${i + 1}` }))
+    .slice(1)
+    .filter((r) => r.cells.some((c) => c !== ''));
+  for (const r of body) {
+    if (r.cells.length !== header.length) {
+      throw new Error(`${r.at}: expected ${header.length} columns, found ${r.cells.length} (no commas inside numbers)`);
+    }
+  }
+  return { names: header.slice(1), body };
+}
+
+function parseDate(text, at) {
+  const match = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/.exec(text);
+  if (!match) throw new Error(`${at}: "${text}" is not a M/D/YYYY date`);
+  const [m, d, y] = match.slice(1).map(Number);
+  const check = new Date(Date.UTC(y, m - 1, d));
+  if (y !== YEAR || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) {
+    throw new Error(`${at}: "${text}" is not a date in ${YEAR}`);
+  }
+  return { m, d, n: doy(m, d) };
+}
+
+function parseBits(text, at) {
+  if (text === '-') return null; // no stream
+  if (!/^\d+$/.test(text)) throw new Error(`${at}: "${text}" must be a whole number, or - for no stream`);
+  return Number(text);
+}
+
+const daily = readCsv('daily.csv');
+const monthlyFile = readCsv('bits.csv');
+const names = daily.names;
+if (names.length !== 2 || names.join() !== monthlyFile.names.join()) {
+  throw new Error('daily.csv and bits.csv need the same two streamer columns, in the same order');
+}
+// The first column is the streamer being chased; the second is the campaign.
+const [RIVAL, US] = names;
+const avatarData = names.map((name) => {
+  const file = AVATARS[name] && path.join(__dirname, AVATARS[name]);
+  if (!file || !fs.existsSync(file)) return null;
+  return `data:image/${path.extname(file).slice(1)};base64,${fs.readFileSync(file).toString('base64')}`;
+});
+
+const days = daily.body.map((r) => ({
+  ...parseDate(r.cells[0], r.at),
+  at: r.at,
+  bits: r.cells.slice(1).map((c) => parseBits(c, r.at)),
+}));
+if (!days.length) throw new Error('daily.csv has no rows');
+days.forEach((day, i) => {
+  if (i === 0 && day.d !== 1) throw new Error(`${day.at}: daily data must start on the 1st of a month`);
+  if (i > 0 && day.n !== days[i - 1].n + 1) {
+    throw new Error(`${day.at}: expected ${label(days[i - 1].n + 1)}, found ${label(day.n)} (missing, repeated or out of order)`);
+  }
+});
+
+const first = days[0];
+const asOf = days.at(-1).n;
+const left = YEAR_DAYS - asOf;
+
+const monthRows = new Map();
+for (const r of monthlyFile.body) {
+  const date = parseDate(r.cells[0], r.at);
+  if (monthRows.has(date.m)) throw new Error(`${r.at}: ${MONTHS[date.m - 1]} is listed twice`);
+  const bits = r.cells.slice(1).map((c) => parseBits(c, r.at) ?? 0);
+  monthRows.set(date.m, bits);
+}
+const prior = Array.from({ length: first.m - 1 }, (_, i) => {
+  const bits = monthRows.get(i + 1);
+  if (!bits) throw new Error(`bits.csv is missing ${MONTHS[i]}`);
+  return bits;
+});
+
+// ---------- core numbers ----------
+const base = [0, 1].map((s) => sum(prior.map((r) => r[s])));
+// Running year totals at the end of each day covered by daily.csv.
+const running = [];
+days.reduce((acc, day) => {
+  const next = acc.map((v, s) => v + (day.bits[s] ?? 0));
+  running.push(next);
+  return next;
+}, base);
+
+// Total at the end of day n: needs n >= the day before daily.csv starts.
+const totalAt = (s, n) => (n < first.n ? base[s] : running[n - first.n][s]);
+const gapAt = (n) => totalAt(0, n) - totalAt(1, n); // positive: rival leads
+// Bits per calendar day (no-stream days count as 0) over the last k days ending on day n.
+const lastDays = (s, k, n = asOf) => {
+  const span = Math.min(k, n - first.n + 1);
+  return (totalAt(s, n) - totalAt(s, n - span)) / span;
+};
+const yearPace = (s, n = asOf) => totalAt(s, n) / n;
+// Bits per remaining day the campaign needs, if the rival keeps their year-to-date daily average.
+const requiredAt = (n) => {
+  const remaining = YEAR_DAYS - n;
+  const rivalFinal = Math.round(totalAt(0, n) + yearPace(0, n) * remaining);
+  return Math.max(0, rivalFinal + 1 - totalAt(1, n)) / remaining;
+};
+
+const total = [totalAt(0, asOf), totalAt(1, asOf)];
+const gap = gapAt(asOf);
+const todayRow = days.at(-1);
+
+// Complete months only, as per-day rates, for the weakest/best month scenarios.
+const monthTotals = [];
+for (let m = 1; m <= 12; m++) {
+  const start = monthStart(m);
+  if (start > asOf) break;
+  const end = monthEnd(m);
+  const bits = m < first.m ? prior[m - 1] : [0, 1].map((s) => totalAt(s, Math.min(end, asOf)) - totalAt(s, start - 1));
+  monthTotals.push({ m, bits, complete: end <= asOf, daysIn: Math.min(end, asOf) - start + 1 });
+}
+const monthRates = (s) => monthTotals.filter((t) => t.complete).map((t) => t.bits[s] / t.daysIn);
+
+const best = days.reduce((a, b) => ((b.bits[1] ?? 0) > (a.bits[1] ?? 0) ? b : a));
+const streams = [0, 1].map((s) => days.map((d) => d.bits[s]).filter((v) => v !== null));
+
+// ---------- pace and scenarios ----------
+const windows = [
+  ['Last 7 days', 7],
+  ['Last 28 days', 28],
+  [`Since ${label(first.n)}`, days.length],
+].filter(([, k], i, all) => k <= days.length && all.findIndex((w) => w[1] === k) === i);
+
+let scenarios = [];
+let paces = [];
+let required = 0;
+if (left > 0) {
+  required = requiredAt(asOf);
+  scenarios = [
+    ['Weakest month', Math.min(...monthRates(0))],
+    ['Last 28 days', lastDays(0, 28)],
+    ['Year-to-date average (base case)', yearPace(0)],
+    [`Since ${label(first.n)}`, lastDays(0, days.length)],
+    ['Best month', Math.max(...monthRates(0))],
+  ]
+    // Until daily.csv covers more than 28 days, both windows are the same days.
+    .filter(([name]) => !(days.length <= 28 && name.startsWith('Since')))
+    .map(([name, rate]) => {
+    const final = Math.round(total[0] + rate * left);
+    const need = Math.max(0, final + 1 - total[1]);
+    return { name, rate, final, need, perDay: need / left };
+  });
+  paces = [
+    ...windows.map(([name, k]) => [name, lastDays(1, k)]),
+    ['Year-to-date average', yearPace(1)],
+    [`Since ${label(first.n)}, without the best day`, days.length > 1 ? (sum(streams[1]) - (best.bits[1] ?? 0)) / (days.length - 1) : 0],
+    ['Best month', Math.max(...monthRates(1))],
+  ].map(([name, rate]) => {
+    const final = Math.round(total[1] + rate * left);
+    const rivalFinal = scenarios.find((c) => c.name.includes('base case')).final;
+    return { name, rate, final, margin: final - rivalFinal };
+  });
+}
+
+const share = streams[1].length / days.length; // fraction of days the campaign streamed
+const perStream = share > 0 && left > 0 ? required / share : null;
+
+// ---------- verdict ----------
+const leader = gap > 0 ? RIVAL : US;
+const headline =
+  left === 0
+    ? gap === 0
+      ? `Final: tied at ${fmt(total[0])}`
+      : `Final: ${leader} wins ${YEAR} by ${fmt(Math.abs(gap))}`
+    : gap >= 0
+      ? `${US} needs ${fmt(gap + 1)} bits to pass ${RIVAL}, plus whatever ${RIVAL} adds from now`
+      : `${US} leads ${RIVAL} by ${fmt(-gap)}`;
+
+const findings = [];
+const change = gap - gapAt(asOf - 1);
+findings.push(
+  `${label(asOf)}: ${names.map((n, s) => `${n} ${todayRow.bits[s] === null ? 'did not stream' : `earned ${fmt(todayRow.bits[s])}`}`).join(', ')}. ` +
+    (change === 0
+      ? 'The gap did not change.'
+      : `${change < 0 ? US : RIVAL} gained ${fmt(Math.abs(change))} on the day.`),
+);
+if (days.length > 7) {
+  const week = gap - gapAt(asOf - 7);
+  findings.push(`Over the last 7 days ${week <= 0 ? US : RIVAL} gained ${fmt(Math.abs(week))}.`);
+}
+if (left > 0) {
+  const recent = lastDays(1, 28);
+  findings.push(
+    required === 0
+      ? `At ${RIVAL}'s year-to-date pace, ${US} is already far enough ahead to finish first.`
+      : `To finish first, ${US} needs ${fmt(required)} bits per day for the ${daysText(left)} left (base case)` +
+          (days.length > 1 ? `, compared with ${fmt(requiredAt(asOf - 1))} a day earlier.` : '.'),
+  );
+  if (required > 0) {
+    findings.push(
+      `${US} averaged ${fmt(lastDays(1, 7))} per day over the last ${Math.min(7, days.length)} days and ${fmt(recent)} over the last ${Math.min(28, days.length)}: ` +
+        `${(lastDays(1, 7) / required).toFixed(2)}x and ${(recent / required).toFixed(2)}x of what is needed.`,
+    );
+    if (perStream !== null) {
+      findings.push(
+        `${US} has streamed on ${streams[1].length} of ${days.length} days since ${label(first.n)}. At that frequency the requirement is ${fmt(perStream)} per stream; their median stream was ${fmt(median(streams[1]))}.`,
+      );
+    }
+    // Called out only when a single day dominates the daily data.
+    if (days.length > 1 && best.bits[1] > 0.25 * sum(streams[1])) {
+      findings.push(
+        `${label(best.n)} supplied ${fmt(best.bits[1])} bits, ${Math.round((100 * best.bits[1]) / sum(streams[1]))}% of everything ${US} earned since ${label(first.n)}. Any average that includes that day depends heavily on it.`,
+      );
+    }
+  }
+}
+
+// Months present in both files with different totals. daily.csv wins.
+const conflicts = monthTotals
+  .filter((t) => t.m >= first.m && monthRows.has(t.m))
+  .flatMap((t) =>
+    names
+      .map((name, s) => ({ month: MONTHS[t.m - 1], name, daily: t.bits[s], monthly: monthRows.get(t.m)[s] }))
+      .filter((c) => c.daily !== c.monthly),
+  );
+const conflictText = conflicts.map(
+  (c) => `${c.month} ${c.name}: daily.csv adds up to ${fmt(c.daily)}, bits.csv says ${fmt(c.monthly)} (${signed(c.daily - c.monthly)}).`,
+);
+
+// ---------- terminal report ----------
+console.log(`\n${headline}`);
+console.log(`Data through ${label(asOf)}, ${daysText(left)} left\n`);
+for (const s of [0, 1]) console.log(`  ${names[s].padEnd(10)} ${fmt(total[s])}`);
+console.log(`  ${'gap'.padEnd(10)} ${fmt(Math.abs(gap))} (${gap === 0 ? 'tied' : `${leader} ahead`})\n`);
+for (const f of findings) console.log(`- ${f}`);
+if (left > 0) {
+  console.log(`\nWhat ${US} needs, by how ${RIVAL} does from here`);
+  console.table(
+    scenarios.map((s) => ({
+      [`${RIVAL} pace`]: s.name,
+      'their per day': fmt(s.rate),
+      'their year total': fmt(s.final),
+      [`${US} still needs`]: fmt(s.need),
+      'needed per day': fmt(s.perDay),
+    })),
+  );
+  console.log(`Where ${US} finishes at past paces (against the ${RIVAL} base case)`);
+  console.table(
+    paces.map((p) => ({
+      [`${US} pace`]: p.name,
+      'per day': fmt(p.rate),
+      'year total': fmt(p.final),
+      'finish margin': signed(p.margin),
+    })),
+  );
+}
+if (conflicts.length) {
+  console.log('WARNING: the two files disagree. daily.csv is being used.');
+  for (const c of conflictText) console.log(`  ${c}`);
+}
+
+// ---------- charts ----------
+const W = 900, H = 300, L = 56, R = 150, T = 22, B = 30;
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+
+function niceStep(span, ticks = 5) {
+  const raw = span / ticks || 1;
+  const mag = 10 ** Math.floor(Math.log10(raw));
+  return [1, 2, 2.5, 5, 10].find((k) => k * mag >= raw) * mag;
+}
+
+function frame(lo, hi) {
+  const step = niceStep(hi - lo);
+  const min = Math.floor(lo / step) * step;
+  const max = Math.max(Math.ceil(hi / step) * step, min + step);
+  const y = (v) => H - B - ((v - min) / (max - min)) * (H - T - B);
+  let svg = '';
+  for (let i = 0; i <= Math.round((max - min) / step); i++) {
+    const v = min + i * step;
+    svg += `<line class="${v === 0 ? 'axis' : 'grid'}" x1="${L}" x2="${W - R}" y1="${y(v)}" y2="${y(v)}"/>`;
+    svg += `<text x="${L - 8}" y="${y(v) + 4}" text-anchor="end">${short(v)}</text>`;
+  }
+  return { y, max, svg };
+}
+
+const card = (content, cls = '') => `<section class="card${cls}">${content}</section>`;
+const wrap = (title, note, svg) =>
+  card(`<h2>${esc(title)}</h2><p class="note">${esc(note)}</p><div class="scroll"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(title)}">${svg}</svg></div>`);
+
+// x scale over the days from daily.csv start to Dec 31.
+const dayX = (n) => L + ((n - first.n + 0.5) * (W - L - R)) / (YEAR_DAYS - first.n + 1);
+function dayTicks() {
+  let svg = '';
+  for (let n = first.n; n <= YEAR_DAYS; n++) {
+    const d = dateOf(n).getUTCDate();
+    if (d === 1 || d === 8 || d === 15 || d === 22 || n === YEAR_DAYS) {
+      svg += `<text x="${dayX(n)}" y="${H - 8}" text-anchor="middle">${label(n)}</text>`;
+    }
+  }
+  return svg;
+}
+const polyline = (pts, cls) => `<polyline class="line ${cls}" points="${pts.map(([a, b]) => `${a},${b}`).join(' ')}"/>`;
+const dot = (cx, cy, cls, tip) =>
+  `<circle class="dot ${cls}" cx="${cx}" cy="${cy}" r="4"/><circle class="hit" cx="${cx}" cy="${cy}" r="9" data-tip="${esc(tip)}"/>`;
+// A round profile image centred on (cx, cy), ringed in the streamer's color.
+function svgAvatar(s, cx, cy, r) {
+  if (!avatarData[s]) return '';
+  return (
+    `<circle class="avatar-bg s${s}" cx="${cx}" cy="${cy}" r="${r}"/>` +
+    `<image href="${avatarData[s]}" x="${cx - r}" y="${cy - r}" width="${2 * r}" height="${2 * r}" style="clip-path:circle(50%)"/>` +
+    `<circle class="avatar-ring s${s}" cx="${cx}" cy="${cy}" r="${r}"/>`
+  );
+}
+// Direct labels at the right edge, pushed apart so they do not overlap.
+// An item with "streamer" set also gets that streamer's profile image.
+function endLabels(items, spacing = 16) {
+  const sorted = [...items].sort((a, b) => a.y - b.y);
+  sorted.forEach((it, i) => {
+    if (i && it.y - sorted[i - 1].y < spacing) it.y = sorted[i - 1].y + spacing;
+  });
+  return sorted
+    .map((it) => {
+      const avatar = it.streamer === undefined ? '' : svgAvatar(it.streamer, W - R + 21, it.y, 13);
+      return `${avatar}<text class="label" x="${W - R + (avatar ? 39 : 10)}" y="${it.y + 4}">${esc(it.text)}</text>`;
+    })
+    .join('');
+}
+
+const range = (a, b) => Array.from({ length: Math.max(0, b - a + 1) }, (_, i) => a + i);
+const dataDays = range(first.n, asOf);
+
+function gapChart() {
+  const baseRates = [yearPace(0), yearPace(1)];
+  const projected = (n) => gap + (baseRates[0] - baseRates[1]) * (n - asOf);
+  const future = left > 0 ? range(asOf, YEAR_DAYS) : [];
+  const values = [...dataDays.map(gapAt), ...future.map(projected)];
+  const f = frame(Math.min(0, ...values), Math.max(0, ...values));
+  let svg = f.svg + dayTicks();
+  svg += polyline(dataDays.map((n) => [dayX(n), f.y(gapAt(n))]), 'neutral');
+  if (future.length) svg += polyline(future.map((n) => [dayX(n), f.y(projected(n))]), 'neutral projected');
+  for (const n of dataDays) svg += dot(dayX(n), f.y(gapAt(n)), 'neutral', `${label(n)}: gap ${fmt(gapAt(n))}`);
+  const ends = [{ y: f.y(gap), text: '' }];
+  if (future.length) {
+    const end = projected(YEAR_DAYS);
+    svg += dot(dayX(YEAR_DAYS), f.y(end), 'neutral open', `Dec 31 projected: gap ${fmt(end)}`);
+    ends[0] = { y: f.y(end), text: `Dec 31: ${short(end)}` };
+  } else ends[0].text = `Final: ${short(gap)}`;
+  svg += endLabels(ends);
+  svg += `<text class="label" x="${dayX(asOf)}" y="${f.y(gap) + 18}" text-anchor="middle">${short(gap)}</text>`;
+  return wrap(
+    `${RIVAL}'s lead over ${US}`,
+    `Year-to-date gap. ${US} passes ${RIVAL} where the line drops below 0. Dashed: both keep their year-to-date daily averages.`,
+    svg,
+  );
+}
+
+function dailyChart() {
+  // Cap the axis so one huge day does not flatten the rest; clipped bars carry their value.
+  const all = streams.flat();
+  const cap = Math.max(1000, Math.min(Math.max(0, ...all), 3 * median(all)));
+  const f = frame(0, cap);
+  const slot = (W - L - R) / (YEAR_DAYS - first.n + 1);
+  const width = Math.max(1.5, slot / 2 - 1);
+  let svg = f.svg + dayTicks();
+  const clipped = [];
+  days.forEach((day) => {
+    day.bits.forEach((v, s) => {
+      if (!v) return;
+      const x = dayX(day.n) + (s ? 0.5 : -width - 0.5);
+      const over = v > f.max;
+      const top = f.y(Math.min(v, f.max));
+      const h = H - B - top;
+      const r = Math.min(3, width / 2, h);
+      svg += `<path class="bar s${s}" d="M${x},${H - B}v${-(h - r)}q0,${-r} ${r},${-r}h${width - 2 * r}q${r},0 ${r},${r}v${h - r}z"/>`;
+      if (over) {
+        svg += `<line class="break" x1="${x - 1}" x2="${x + width + 1}" y1="${top + 9}" y2="${top + 5}"/>`;
+        clipped.push({ x: x + width / 2, v, s });
+      }
+    });
+    const tip = `${label(day.n)}: ${names.map((n, s) => `${n} ${day.bits[s] === null ? 'no stream' : fmt(day.bits[s])}`).join(', ')}`;
+    svg += `<rect class="hit" x="${dayX(day.n) - slot / 2}" y="${T}" width="${slot}" height="${H - T - B}" data-tip="${esc(tip)}"/>`;
+  });
+  let lastX = -Infinity;
+  let row = 0;
+  for (const c of clipped.sort((a, b) => a.x - b.x)) {
+    row = c.x - lastX < 40 ? 1 - row : 0;
+    lastX = c.x;
+    svg += `<text class="label" x="${c.x}" y="${T - 6 - row * 10}" text-anchor="middle">${short(c.v)}</text>`;
+  }
+  return wrap(
+    'Bits per day',
+    `No bar means no stream. Bars with a slash run past the top of the axis; their value is printed above.`,
+    svg,
+  );
+}
+
+function paceChart() {
+  const k = 7;
+  const reqDays = dataDays.filter((n) => n < YEAR_DAYS);
+  const actualDays = dataDays.filter((n) => n - first.n + 1 >= k);
+  if (!reqDays.length) return '';
+  const values = [...reqDays.map(requiredAt), ...actualDays.map((n) => lastDays(1, k, n))];
+  // The last days of the year can demand enormous daily numbers; keep the axis readable.
+  const f = frame(0, Math.min(Math.max(...values), 5 * Math.max(median(values), 1)));
+  const y = (v) => f.y(Math.min(v, f.max));
+  let svg = f.svg + dayTicks();
+  const series = [
+    { cls: 's1', text: `${US} 7-day avg`, days: actualDays, value: (n) => lastDays(1, k, n) },
+    { cls: 'needed', text: 'Needed', days: reqDays, value: requiredAt },
+  ];
+  const ends = [];
+  for (const s of series) {
+    if (!s.days.length) continue;
+    svg += polyline(s.days.map((n) => [dayX(n), y(s.value(n))]), s.cls);
+    for (const n of s.days) svg += dot(dayX(n), y(s.value(n)), s.cls, `${label(n)}: ${s.text} ${fmt(s.value(n))} per day`);
+    const n = s.days.at(-1);
+    ends.push({ y: y(s.value(n)), text: `${s.cls === 's1' ? '7-day avg' : 'Needed'} ${short(s.value(n))}` });
+  }
+  svg += endLabels(ends);
+  return wrap(
+    `Is ${US} on pace?`,
+    `On pace when the solid ${US} line is at or above the dashed line: bits per day needed to finish first, as calculated on each date.`,
+    svg,
+  );
+}
+
+// Year totals through November and December: actual days, then a best guess to Dec 31.
+function seasonChart() {
+  const start = Math.max(first.n, monthStart(11));
+  const actual = range(start, asOf);
+  const future = left > 0 ? range(asOf, YEAR_DAYS) : [];
+  const rates = [0, 1].map((s) => ({ guess: yearPace(s), low: Math.min(...monthRates(s)), high: Math.max(...monthRates(s)) }));
+  const at = (s, n, kind = 'guess') => (n <= asOf ? totalAt(s, n) : total[s] + rates[s][kind] * (n - asOf));
+  const values = [0, 1].flatMap((s) => [...actual.map((n) => at(s, n)), ...future.flatMap((n) => [at(s, n, 'low'), at(s, n, 'high')])]);
+  const f = frame(Math.min(...values), Math.max(...values));
+  const slot = (W - L - R) / (YEAR_DAYS - first.n + 1);
+  const xy = (s, n, kind) => [dayX(n), f.y(at(s, n, kind))];
+  let svg = f.svg + dayTicks();
+
+  const divider = (n) => `<line class="axis" x1="${dayX(n) - slot / 2}" x2="${dayX(n) - slot / 2}" y1="${T - 14}" y2="${H - B}"/>`;
+  const dec1 = monthStart(12);
+  svg += divider(dec1);
+  svg += `<text x="${(dayX(start) + dayX(dec1 - 1)) / 2}" y="${T - 8}" text-anchor="middle">November</text>`;
+  svg += `<text x="${(dayX(dec1) + dayX(YEAR_DAYS)) / 2}" y="${T - 8}" text-anchor="middle">December</text>`;
+
+  for (const s of [0, 1]) {
+    if (!future.length) break;
+    const edge = [...future.map((n) => xy(s, n, 'high')), ...[...future].reverse().map((n) => xy(s, n, 'low'))];
+    svg += `<polygon class="band s${s}" points="${edge.map((p) => p.join(',')).join(' ')}"/>`;
+  }
+  const ends = [];
+  for (const s of [0, 1]) {
+    svg += polyline(actual.map((n) => xy(s, n)), `s${s}`);
+    if (future.length) svg += polyline(future.map((n) => xy(s, n)), `s${s} projected`);
+    for (const n of actual) svg += `<circle class="dot s${s}" cx="${dayX(n)}" cy="${f.y(at(s, n))}" r="3.5"/>`;
+    if (future.length) svg += `<circle class="dot open s${s}" cx="${dayX(YEAR_DAYS)}" cy="${f.y(at(s, YEAR_DAYS))}" r="4"/>`;
+    ends.push({ y: f.y(at(s, YEAR_DAYS)), text: `${names[s]} ${(at(s, YEAR_DAYS) / 1e6).toFixed(2)}M`, streamer: s });
+  }
+  svg += endLabels(ends, 30);
+  if (future.length) {
+    const x = dayX(asOf) + slot / 2;
+    svg += `<line class="today" x1="${x}" x2="${x}" y1="${T}" y2="${H - B}"/>`;
+    svg += `<text x="${x + 6}" y="${H - B - 8}">best guess →</text>`;
+  }
+  for (const n of range(start, YEAR_DAYS)) {
+    const [a, b] = [at(0, n), at(1, n)];
+    const tip = `${label(n)}${n > asOf ? ' (best guess)' : ''}: ${names[0]} ${fmt(a)}, ${names[1]} ${fmt(b)}, ${a >= b ? names[0] : names[1]} ahead by ${fmt(Math.abs(a - b))}`;
+    svg += `<rect class="hit" x="${dayX(n) - slot / 2}" y="${T}" width="${slot}" height="${H - T - B}" data-tip="${esc(tip)}"/>`;
+  }
+  return wrap(
+    'November and December: the race',
+    `${YEAR} total bits. Solid: actual. Dashed: best guess, with each streamer keeping their year-to-date daily average. Shading: the range from their weakest month’s pace to their best. The axis does not start at 0.`,
+    svg,
+  );
+}
+
+const monthX = (i) => L + (i * (W - L - R)) / 11;
+const yearMonths = range(1, 12).map((m) => {
+  const known = monthTotals.find((t) => t.m === m);
+  const remaining = monthEnd(m) - Math.max(asOf, monthStart(m) - 1);
+  const bits = [0, 1].map((s) => (known ? known.bits[s] : 0) + (remaining > 0 ? yearPace(s) * remaining : 0));
+  return { m, bits, projected: monthEnd(m) > asOf, actual: known?.bits };
+});
+
+function monthChart(title, cumulative) {
+  const value = (i, s) => (cumulative ? sum(yearMonths.slice(0, i + 1).map((r) => r.bits[s])) : yearMonths[i].bits[s]);
+  const f = frame(0, Math.max(...yearMonths.flatMap((_, i) => [value(i, 0), value(i, 1)])));
+  let svg = f.svg;
+  MONTHS.forEach((m, i) => (svg += `<text x="${monthX(i)}" y="${H - 8}" text-anchor="middle">${m}</text>`));
+  const ends = [];
+  [0, 1].forEach((s) => {
+    const pts = yearMonths.map((r, i) => ({ i, r, v: value(i, s), at: [monthX(i), f.y(value(i, s))] }));
+    const solid = pts.filter((p) => !p.r.projected);
+    const dashed = pts.filter((p) => p.r.projected);
+    svg += polyline(solid.map((p) => p.at), `s${s}`);
+    if (dashed.length) svg += polyline([...solid.slice(-1), ...dashed].map((p) => p.at), `s${s} projected`);
+    for (const p of pts) {
+      const so = p.r.projected && p.r.actual ? ` (so far ${fmt(p.r.actual[s])} in the month)` : '';
+      svg += dot(...p.at, `s${s}${p.r.projected ? ' open' : ''}`, `${names[s]}, ${MONTHS[p.i]}${p.r.projected ? ' projected' : ''}: ${fmt(p.v)}${so}`);
+    }
+    ends.push({ y: pts.at(-1).at[1], text: `${names[s]} ${short(pts.at(-1).v)}` });
+  });
+  svg += endLabels(ends);
+  return wrap(title, 'Dashed with open dots: includes projected days at each streamer’s year-to-date daily average.', svg);
+}
+
+// ---------- page ----------
+const htmlTable = (head, rows) =>
+  `<div class="scroll"><table><tr>${head.map((h) => `<th>${esc(h)}</th>`).join('')}</tr>${rows
+    .map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`)
+    .join('')}</table></div>`;
+const avatar = (s) => (avatarData[s] ? `<img class="avatar s${s}" src="${avatarData[s]}" alt="">` : '');
+const tile = (name, value, s) =>
+  `<div class="tile${s === undefined ? '' : ` s${s}`}">${s === undefined ? '' : avatar(s)}<div><span>${esc(name)}</span><b>${esc(value)}</b></div></div>`;
+
+const tiles = [
+  tile(`${RIVAL} total`, fmt(total[0]), 0),
+  tile(`${US} total`, fmt(total[1]), 1),
+  tile(gap === 0 ? 'Gap' : `${leader} ahead by`, fmt(Math.abs(gap))),
+  ...(left > 0
+    ? [tile('Needed per day', fmt(required)), tile(`${US} last ${Math.min(7, days.length)} days, per day`, fmt(lastDays(1, 7)))]
+    : []),
+].join('');
+
+const html = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${YEAR} bits: ${esc(names.join(' vs '))}</title>
+<style>
+/* KokoNuts theme: yellow leads, pink frames, on deep plum so the yellow stays readable. */
+:root { color-scheme: dark; --bg:#1b0f20; --card:#291a30; --ink:#fff6fb; --muted:#cdb6d4; --grid:#432f4b; --axis:#8f7597; --pink:#ec64ce; --yellow:#ffdb51; --on-yellow:#2a1530; --s0:#e06c00; --s1:var(--yellow); }
+* { box-sizing:border-box; }
+body { background:var(--bg) radial-gradient(ellipse 900px 420px at 50% -80px, rgba(236,100,206,.28), transparent) no-repeat; color:var(--ink); font:14px/1.5 ui-rounded,"Nunito","Quicksand",system-ui,sans-serif; max-width:960px; margin:0 auto; padding:24px 16px 40px; }
+header { display:flex; align-items:center; gap:18px; padding:18px 22px; background:var(--card); border:2px solid var(--pink); border-radius:22px; }
+header .avatar { width:84px; height:84px; border-width:3px; flex:none; }
+h1 { font-size:23px; line-height:1.3; margin:0 0 8px; color:var(--yellow); }
+h2 { font-size:16px; margin:0 0 4px; color:var(--yellow); }
+h2::after { content:""; display:block; width:36px; height:3px; margin-top:5px; border-radius:2px; background:var(--pink); }
+.pill { display:inline-block; margin:0; padding:2px 12px; border-radius:99px; background:var(--pink); color:var(--on-yellow); font-weight:700; font-size:12px; }
+.card { background:var(--card); border:1px solid var(--grid); border-radius:18px; padding:16px 18px; margin-top:16px; }
+.note { color:var(--muted); margin:6px 0; }
+ul { padding-left:20px; margin:0; } li { margin:3px 0; } li::marker { color:var(--pink); }
+.warn { border:2px dashed var(--pink); } .warn ul { margin-top:6px; }
+.tiles { display:flex; flex-wrap:wrap; gap:10px; margin-top:16px; }
+.tile { flex:1 1 160px; display:flex; align-items:center; gap:12px; background:var(--card); border:1px solid var(--grid); border-radius:16px; padding:10px 16px; }
+.tile.s0, .tile.s1 { flex-basis:calc(50% - 40px); } .tile.s0 { border:2px solid var(--s0); }
+.tile.s1 { background:var(--yellow); border:2px solid var(--pink); color:var(--on-yellow); } .tile.s1 span { color:var(--on-yellow); }
+.tile span { display:block; color:var(--muted); font-size:12px; } .tile b { font-size:22px; }
+.avatar { width:48px; height:48px; border-radius:50%; border:2px solid var(--s0); background:var(--s0); object-fit:cover; }
+.avatar.s1 { border-color:var(--pink); background:var(--yellow); }
+.avatar-bg.s0 { fill:var(--s0); } .avatar-bg.s1 { fill:var(--yellow); }
+.avatar-ring { fill:none; stroke-width:2; } .avatar-ring.s0 { stroke:var(--s0); } .avatar-ring.s1 { stroke:var(--s1); }
+.legend { display:flex; justify-content:center; gap:24px; margin:22px 0 0; font-weight:700; }
+.legend span { display:flex; align-items:center; gap:8px; } .legend .avatar { width:28px; height:28px; }
+.key { display:inline-block; width:22px; height:4px; border-radius:2px; }
+.scroll { overflow-x:auto; }
+svg { width:100%; min-width:640px; height:auto; display:block; } svg text { fill:var(--muted); font-size:11px; } svg .label { fill:var(--ink); }
+.grid { stroke:var(--grid); } .axis { stroke:var(--axis); }
+.line { fill:none; stroke-width:2.5; stroke-linejoin:round; stroke-linecap:round; }
+.line.projected, .line.needed { stroke-dasharray:6 5; }
+.line.s0 { stroke:var(--s0); } .line.s1 { stroke:var(--s1); } .line.neutral { stroke:var(--ink); } .line.needed { stroke:var(--muted); }
+.dot { stroke:var(--card); stroke-width:1.5; }
+.dot.s0, .bar.s0 { fill:var(--s0); } .dot.s1, .bar.s1 { fill:var(--s1); } .dot.neutral { fill:var(--ink); } .dot.needed { fill:var(--muted); }
+.dot.open { fill:var(--card); stroke-width:2; } .dot.open.s0 { stroke:var(--s0); } .dot.open.s1 { stroke:var(--s1); } .dot.open.neutral { stroke:var(--ink); }
+.break { stroke:var(--card); stroke-width:2; }
+.band.s0 { fill:var(--s0); fill-opacity:.18; } .band.s1 { fill:var(--s1); fill-opacity:.18; }
+.today { stroke:var(--muted); stroke-dasharray:2 3; }
+.hit { fill:transparent; } .hit:hover { fill:var(--ink); fill-opacity:.07; }
+table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; margin-top:8px; }
+th { color:var(--pink); font-size:12px; }
+td,th { text-align:right; padding:5px 10px; border-bottom:1px solid var(--grid); white-space:nowrap; }
+td:first-child, th:first-child { text-align:left; padding-left:0; }
+tr:last-child td { border-bottom:0; }
+tr:hover td { background:rgba(236,100,206,.1); }
+#tip { position:fixed; display:none; pointer-events:none; background:var(--yellow); color:var(--on-yellow); font-weight:600; padding:5px 10px; border-radius:8px; font-size:12px; max-width:320px; }
+</style></head><body>
+<header>${avatar(1)}<div><h1>${esc(headline)}</h1>
+<p class="pill">Data through ${label(asOf)}, ${YEAR} · ${daysText(left)} left</p></div></header>
+<div class="tiles">${tiles}</div>
+${card(`<ul>${findings.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>`)}
+${conflicts.length ? card(`<b>⚠ The two data files disagree.</b> daily.csv is used. Check these before relying on the gap.<ul>${conflictText.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>`, ' warn') : ''}
+<p class="legend">${names.map((n, s) => `<span>${avatar(s)}<i class="key" style="background:var(--s${s})"></i>${esc(n)}</span>`).join('')}</p>
+${seasonChart()}
+${paceChart()}
+${gapChart()}
+${dailyChart()}
+${monthChart(`Bits per month, ${YEAR}`, false)}
+${monthChart(`Running total, ${YEAR}`, true)}
+${
+  left > 0
+    ? card(`<h2>What ${esc(US)} needs, by how ${esc(RIVAL)} does from here</h2>${htmlTable(
+        [`${RIVAL} pace`, 'Their per day', 'Their year total', `${US} still needs`, 'Needed per day'],
+        scenarios.map((s) => [s.name, fmt(s.rate), fmt(s.final), fmt(s.need), fmt(s.perDay)]),
+      )}`) +
+      card(`<h2>Where ${esc(US)} finishes at past paces</h2><p class="note">Compared with the ${esc(RIVAL)} base case. A positive margin means ${esc(US)} finishes first.</p>${htmlTable(
+        [`${US} pace`, 'Per day', 'Year total', 'Finish margin'],
+        paces.map((p) => [p.name, fmt(p.rate), fmt(p.final), signed(p.margin)]),
+      )}`)
+    : ''
+}
+${card(`<h2>Daily data</h2>${htmlTable(
+  ['Date', ...names, `${RIVAL} lead`],
+  [...days].reverse().map((d) => [label(d.n), ...d.bits.map((v) => (v === null ? '-' : fmt(v))), fmt(gapAt(d.n))]),
+)}`)}
+${card(`<h2>Monthly data</h2>${htmlTable(
+  ['Month', ...names],
+  [
+    ...monthTotals.map((t) => [`${MONTHS[t.m - 1]}${t.complete ? '' : ' (so far)'}`, ...t.bits.map(fmt)]),
+    ['Total', ...total.map(fmt)],
+  ],
+)}`)}
+<div id="tip"></div>
+<script>
+const tip = document.getElementById('tip');
+document.addEventListener('pointermove', (e) => {
+  const text = e.target.dataset && e.target.dataset.tip;
+  tip.style.display = text ? 'block' : 'none';
+  if (!text) return;
+  tip.textContent = text;
+  tip.style.left = Math.max(4, Math.min(e.clientX + 12, innerWidth - tip.offsetWidth - 8)) + 'px';
+  tip.style.top = (e.clientY + 14) + 'px';
+});
+</script>
+</body></html>
+`;
+
+const out = path.join(__dirname, 'trend.html');
+fs.writeFileSync(out, html);
+console.log(`\nCharts written to ${out}`);
