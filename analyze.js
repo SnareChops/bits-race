@@ -1,7 +1,10 @@
 #!/usr/bin/env node
 // Daily campaign tracker. Add the new day's row to daily.csv, then run: node analyze.js
-//   bits.csv   monthly totals, used for the months before daily.csv starts
-//   daily.csv  one row per day; "-" means no stream (0 bits)
+//   bits.csv   monthly totals. The most accurate record, so totals, the gap and who wins come from it.
+//   daily.csv  one row per day; "-" means no stream (0 bits). Used for the day-to-day trend.
+//              It can add up to a little less than bits.csv (streams that cross midnight, small days
+//              missing from the data source). Where a month is in both files, the monthly total is kept and
+//              the daily bits are scaled up evenly to match it, so the lines stay smooth.
 //   index.html is rewritten on every run
 const fs = require('fs');
 const path = require('path');
@@ -120,19 +123,48 @@ const prior = Array.from({ length: first.m - 1 }, (_, i) => {
 
 // ---------- core numbers ----------
 const base = [0, 1].map((s) => sum(prior.map((r) => r[s])));
-// Running year totals at the end of each day covered by daily.csv.
+// Running year totals at the end of each day covered by daily.csv. A month that has a bits.csv row ends
+// on that exact total; its days are scaled to match. A month with no row (the current one) uses daily bits as they are.
 const running = [];
-days.reduce((acc, day) => {
-  const next = acc.map((v, s) => v + (day.bits[s] ?? 0));
-  running.push(next);
-  return next;
-}, base);
+// Running totals of the raw daily bits only, for the day-to-day trend.
+const rawRunning = [];
+let acc = base;
+let rawAcc = [0, 0];
+for (let i = 0; i < days.length; ) {
+  const m = days[i].m;
+  const month = days.filter((d) => d.m === m);
+  const dailySum = [0, 1].map((s) => sum(month.map((d) => d.bits[s] ?? 0)));
+  const monthly = monthRows.get(m);
+  const cum = [0, 0];
+  month.forEach((day, j) => {
+    [0, 1].forEach((s) => {
+      cum[s] += day.bits[s] ?? 0;
+      rawAcc[s] += day.bits[s] ?? 0;
+    });
+    const scaled = cum.map((c, s) => {
+      if (!monthly) return c;
+      if (dailySum[s] > 0) return Math.round((monthly[s] * c) / dailySum[s]);
+      return j === month.length - 1 ? monthly[s] : 0; // no daily bits at all: land the monthly total on the last day
+    });
+    running.push(acc.map((v, s) => v + scaled[s]));
+    rawRunning.push([...rawAcc]);
+  });
+  acc = running.at(-1);
+  i += month.length;
+}
 
 // Total at the end of day n: needs n >= the day before daily.csv starts.
 const totalAt = (s, n) => (n < first.n ? base[s] : running[n - first.n][s]);
+const rawAt = (s, n) => (n < first.n ? 0 : rawRunning[n - first.n][s]);
 const gapAt = (n) => totalAt(0, n) - totalAt(1, n); // positive: rival leads
 // Bits per calendar day (no-stream days count as 0) over the last k days ending on day n.
+// lastDays: daily.csv as recorded, for the day-to-day trend.
 const lastDays = (s, k, n = asOf) => {
+  const span = Math.min(k, n - first.n + 1);
+  return (rawAt(s, n) - rawAt(s, n - span)) / span;
+};
+// lastDaysTotal: the same window measured on the monthly-matched totals, for projecting who finishes first.
+const lastDaysTotal = (s, k, n = asOf) => {
   const span = Math.min(k, n - first.n + 1);
   return (totalAt(s, n) - totalAt(s, n - span)) / span;
 };
@@ -161,6 +193,10 @@ const monthRates = (s) => monthTotals.filter((t) => t.complete).map((t) => t.bit
 
 const best = days.reduce((a, b) => ((b.bits[1] ?? 0) > (a.bits[1] ?? 0) ? b : a));
 const streams = [0, 1].map((s) => days.map((d) => d.bits[s]).filter((v) => v !== null));
+// A day earning less than this is stray bits (an old cheer, a stream that ran past midnight), not a stream.
+// Those bits still count toward every total; this only affects stream counts and the typical stream size.
+const STREAM_MIN = 5000;
+const realStreams = streams.map((a) => a.filter((v) => v >= STREAM_MIN));
 
 // ---------- pace and scenarios ----------
 const windows = [
@@ -176,9 +212,9 @@ if (left > 0) {
   required = requiredAt(asOf);
   scenarios = [
     ['Weakest month', Math.min(...monthRates(0))],
-    ['Last 28 days', lastDays(0, 28)],
+    ['Last 28 days', lastDaysTotal(0, 28)],
     ['Year-to-date average (base case)', yearPace(0)],
-    [`Since ${label(first.n)}`, lastDays(0, days.length)],
+    [`Since ${label(first.n)}`, lastDaysTotal(0, days.length)],
     ['Best month', Math.max(...monthRates(0))],
   ]
     // Until daily.csv covers more than 28 days, both windows are the same days.
@@ -189,7 +225,7 @@ if (left > 0) {
     return { name, rate, final, need, perDay: need / left };
   });
   paces = [
-    ...windows.map(([name, k]) => [name, lastDays(1, k)]),
+    ...windows.map(([name, k]) => [name, lastDaysTotal(1, k)]),
     ['Year-to-date average', yearPace(1)],
     [`Since ${label(first.n)}, without the best day`, days.length > 1 ? (sum(streams[1]) - (best.bits[1] ?? 0)) / (days.length - 1) : 0],
     ['Best month', Math.max(...monthRates(1))],
@@ -200,7 +236,7 @@ if (left > 0) {
   });
 }
 
-const share = streams[1].length / days.length; // fraction of days the campaign streamed
+const share = realStreams[1].length / days.length; // fraction of days the campaign streamed
 const perStream = share > 0 && left > 0 ? required / share : null;
 
 // ---------- verdict ----------
@@ -219,7 +255,9 @@ const headlineNote =
   left === 0 ? '' : `Best guess from all ${YEAR} data: assumes ${RIVAL} keeps the same daily average through Dec 31.`;
 
 const findings = [];
-const change = gap - gapAt(asOf - 1);
+// Day-to-day movement comes from the daily data. Negative: the campaign gained.
+const dayLead = (d) => (d.bits[0] ?? 0) - (d.bits[1] ?? 0);
+const change = dayLead(todayRow);
 findings.push(
   `${label(asOf)}: ${spoken.map((n, s) => `${n} ${todayRow.bits[s] === null ? 'did not stream' : `earned ${fmt(todayRow.bits[s])}`}`).join(', ')}. ` +
     (change === 0
@@ -227,7 +265,7 @@ findings.push(
       : `${change < 0 ? US : RIVAL} gained ${fmt(Math.abs(change))} on the day.`),
 );
 if (days.length > 7) {
-  const week = gap - gapAt(asOf - 7);
+  const week = sum(days.slice(-7).map(dayLead));
   findings.push(`Over the last 7 days ${week <= 0 ? US : RIVAL} gained ${fmt(Math.abs(week))}.`);
 }
 if (left > 0) {
@@ -245,7 +283,7 @@ if (left > 0) {
     );
     if (perStream !== null) {
       findings.push(
-        `${US} has streamed on ${streams[1].length} of ${days.length} days since ${label(first.n)}. At that frequency the requirement is ${fmt(perStream)} per stream; their median stream was ${fmt(median(streams[1]))}.`,
+        `${US} has streamed on ${realStreams[1].length} of ${days.length} days since ${label(first.n)}. At that frequency the requirement is ${fmt(perStream)} per stream; their median stream was ${fmt(median(realStreams[1]))}.`,
       );
     }
     // Called out only when a single day dominates the daily data.
@@ -256,18 +294,6 @@ if (left > 0) {
     }
   }
 }
-
-// Months present in both files with different totals. daily.csv wins.
-const conflicts = monthTotals
-  .filter((t) => t.m >= first.m && monthRows.has(t.m))
-  .flatMap((t) =>
-    spoken
-      .map((name, s) => ({ month: MONTHS[t.m - 1], name, daily: t.bits[s], monthly: monthRows.get(t.m)[s] }))
-      .filter((c) => c.daily !== c.monthly),
-  );
-const conflictText = conflicts.map(
-  (c) => `${c.month} ${c.name}: daily.csv adds up to ${fmt(c.daily)}, bits.csv says ${fmt(c.monthly)} (${signed(c.daily - c.monthly)}).`,
-);
 
 // ---------- terminal report ----------
 console.log(`\n${headline}`);
@@ -296,10 +322,6 @@ if (left > 0) {
       'finish margin': signed(p.margin),
     })),
   );
-}
-if (conflicts.length) {
-  console.log('WARNING: the two files disagree. daily.csv is being used.');
-  for (const c of conflictText) console.log(`  ${c}`);
 }
 
 // ---------- charts ----------
@@ -408,7 +430,7 @@ function gapChart() {
 
 function dailyChart() {
   // Cap the axis so one huge day does not flatten the rest; clipped bars carry their value.
-  const all = streams.flat();
+  const all = realStreams.flat();
   const cap = Math.max(1000, Math.min(Math.max(0, ...all), 3 * median(all)));
   const f = frame(0, cap);
   const slot = (W - L - R) / (YEAR_DAYS - first.n + 1);
@@ -622,7 +644,6 @@ h2::after { content:""; display:block; width:36px; height:3px; margin-top:5px; b
 .note { color:var(--muted); margin:6px 0; }
 .guide { color:var(--muted); font-size:12px; margin:8px 0 0; } .guide + .guide { margin-top:3px; } .guide b { color:var(--yellow); }
 ul { padding-left:20px; margin:0; } li { margin:3px 0; } li::marker { color:var(--pink); }
-.warn { border:2px dashed var(--pink); } .warn ul { margin-top:6px; }
 .tiles { display:flex; flex-wrap:wrap; gap:10px; margin-top:16px; }
 .tile { flex:1 1 160px; display:flex; align-items:center; gap:12px; background:var(--card); border:1px solid var(--grid); border-radius:16px; padding:10px 16px; }
 .tile.s0, .tile.s1 { flex-basis:calc(50% - 40px); } .tile.s0 { border:2px solid var(--s0); }
@@ -661,7 +682,6 @@ tr:hover td { background:rgba(236,100,206,.1); }
 <p class="pill">Data through ${label(asOf)}, ${YEAR} · ${daysText(left)} left</p></div></header>
 <div class="tiles">${tiles}</div>
 ${card(`<ul>${findings.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>`)}
-${conflicts.length ? card(`<b>⚠ The two data files disagree.</b> daily.csv is used. Check these before relying on the gap.<ul>${conflictText.map((c) => `<li>${esc(c)}</li>`).join('')}</ul>`, ' warn') : ''}
 <p class="legend">${names.map((n, s) => `<span>${avatar(s)}<i class="key" style="background:var(--s${s})"></i>${esc(n)}</span>`).join('')}</p>
 ${seasonChart()}
 ${paceChart()}
@@ -681,7 +701,7 @@ ${
       )}`)
     : ''
 }
-${card(`<h2>Daily data</h2>${htmlTable(
+${card(`<h2>Daily data</h2><p class="note">Daily figures show the trend. They can add up to a little less than the monthly totals, which are the more accurate count, so totals and the lead come from the monthly figures.</p>${htmlTable(
   ['Date', ...names, `${RIVAL} lead`],
   [...days].reverse().map((d) => [label(d.n), ...d.bits.map((v) => (v === null ? '-' : fmt(v))), fmt(gapAt(d.n))]),
 )}`)}
