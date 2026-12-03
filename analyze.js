@@ -196,7 +196,17 @@ const streams = [0, 1].map((s) => days.map((d) => d.bits[s]).filter((v) => v !==
 // A day earning less than this is stray bits (an old cheer, a stream that ran past midnight), not a stream.
 // Those bits still count toward every total; this only affects stream counts and the typical stream size.
 const STREAM_MIN = 5000;
-const realStreams = streams.map((a) => a.filter((v) => v >= STREAM_MIN));
+// The campaign streams Friday to Monday. From SCHEDULE_FROM on, bits on other days are not counted as a stream.
+// Add M/D dates here for extra streams on other days, or for scheduled days that were skipped.
+const SCHEDULE_FROM = doy(12, 1);
+const STREAM_WEEKDAYS = [5, 6, 0, 1]; // Fri, Sat, Sun, Mon
+const EXTRA_STREAMS = [];
+const SKIPPED_STREAMS = [];
+const listed = (list, n) => list.includes(`${dateOf(n).getUTCMonth() + 1}/${dateOf(n).getUTCDate()}`);
+const scheduled = (n) => listed(EXTRA_STREAMS, n) || (STREAM_WEEKDAYS.includes(dateOf(n).getUTCDay()) && !listed(SKIPPED_STREAMS, n));
+const realStreams = [0, 1].map((s) =>
+  days.filter((d) => d.bits[s] >= STREAM_MIN && (s === 0 || d.n < SCHEDULE_FROM || scheduled(d.n))).map((d) => d.bits[s]),
+);
 
 // ---------- pace and scenarios ----------
 const windows = [
@@ -236,8 +246,10 @@ if (left > 0) {
   });
 }
 
-const share = realStreams[1].length / days.length; // fraction of days the campaign streamed
-const perStream = share > 0 && left > 0 ? required / share : null;
+// Scheduled streams still to come, and what each needs to bring in to cover every remaining day.
+let streamsLeft = 0;
+for (let n = asOf + 1; n <= YEAR_DAYS; n++) if (scheduled(n)) streamsLeft++;
+const perStream = streamsLeft > 0 ? (required * left) / streamsLeft : null;
 
 // ---------- verdict ----------
 const leader = gap > 0 ? RIVAL : US;
@@ -283,7 +295,7 @@ if (left > 0) {
     );
     if (perStream !== null) {
       findings.push(
-        `${US} has streamed on ${realStreams[1].length} of ${days.length} days since ${label(first.n)}. At that frequency the requirement is ${fmt(perStream)} per stream; their median stream was ${fmt(median(realStreams[1]))}.`,
+        `${US} has ${streamsLeft} scheduled stream${streamsLeft === 1 ? '' : 's'} left (Friday to Monday), so the requirement is ${fmt(perStream)} per stream. Their median stream since ${label(first.n)} was ${fmt(median(realStreams[1]))}.`,
       );
     }
     // Called out only when a single day dominates the daily data.
