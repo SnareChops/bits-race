@@ -196,10 +196,11 @@ const streams = [0, 1].map((s) => days.map((d) => d.bits[s]).filter((v) => v !==
 // A day earning less than this is stray bits (an old cheer, a stream that ran past midnight), not a stream.
 // Those bits still count toward every total; this only affects stream counts and the typical stream size.
 const STREAM_MIN = 5000;
-// The campaign streams Friday to Monday. From SCHEDULE_FROM on, bits on other days are not counted as a stream.
-// Add M/D dates here for extra streams on other days, or for scheduled days that were skipped.
+// The campaign streams Friday to Monday, but the data source runs a day behind, so those streams show up on
+// Saturday to Tuesday. From SCHEDULE_FROM on, bits on other data days are not counted as a stream.
+// For extra or skipped streams, add the M/D date the bits show up in the data (the day after the stream).
 const SCHEDULE_FROM = doy(12, 1);
-const STREAM_WEEKDAYS = [5, 6, 0, 1]; // Fri, Sat, Sun, Mon
+const STREAM_WEEKDAYS = [6, 0, 1, 2]; // data days: Sat, Sun, Mon, Tue
 const EXTRA_STREAMS = [];
 const SKIPPED_STREAMS = [];
 const listed = (list, n) => list.includes(`${dateOf(n).getUTCMonth() + 1}/${dateOf(n).getUTCDate()}`);
