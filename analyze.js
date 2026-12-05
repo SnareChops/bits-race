@@ -478,11 +478,11 @@ function dailyChart() {
     'Bits per day',
     svg,
     [
-      `Each bar is one day's bits: yellow is ${US}, orange is ${RIVAL}.`,
+      `Each bar is one day's bits: purple is ${US}, orange is ${RIVAL}.`,
       'No bar means no stream.',
       clipped.length > 0 && 'A bar with a slash runs past the top of the graph, and its value is printed above it.',
     ],
-    `Yellow bars taller than the orange bars beside them, or standing alone: ${US} closed the gap on those days.`,
+    `Purple bars taller than the orange bars beside them, or standing alone: ${US} closed the gap on those days.`,
   );
 }
 
@@ -513,11 +513,11 @@ function paceChart() {
     `Is ${US} on pace?`,
     svg,
     [
-      `Yellow is the average bits per day ${US} earned over the previous 7 days, starting on the 7th day of data.`,
+      `Purple is the average bits per day ${US} earned over the previous 7 days, starting on the 7th day of data.`,
       `The dashed line is how many bits per day she needed from that date to finish first, assuming ${RIVAL} keeps his year-to-date average.`,
       values.some((v) => v > f.max) && 'Values too large for the graph are held at the top.',
     ],
-    'The yellow line is at or above the dashed line. A falling dashed line also means the target is getting easier.',
+    'The purple line is at or above the dashed line. A falling dashed line also means the target is getting easier.',
   );
 }
 
@@ -568,13 +568,13 @@ function seasonChart() {
     'November and December: the race',
     svg,
     [
-      `Each line is a streamer's total bits for ${YEAR}, day by day: yellow is ${US}, orange is ${RIVAL}.`,
+      `Each line is a streamer's total bits for ${YEAR}, day by day: purple is ${US}, orange is ${RIVAL}.`,
       'Solid dots are real data.',
       left > 0 &&
         'The dashed lines are the best guess if each keeps their year-to-date daily average, and the shading runs from their weakest month’s pace to their best.',
       'The bottom of the graph is not 0.',
     ],
-    `The space between the lines shrinks, and the yellow line ends above the orange one on Dec 31.${left > 0 ? ' Overlapping shading would mean a win is within reach of past monthly paces.' : ''}`,
+    `The space between the lines shrinks, and the purple line ends above the orange one on Dec 31.${left > 0 ? ' Overlapping shading would mean a win is within reach of past monthly paces.' : ''}`,
   );
 }
 
@@ -610,13 +610,13 @@ function monthChart(title, cumulative) {
     svg,
     [
       cumulative
-        ? `Each point is a streamer's total bits from Jan 1 through that month: yellow is ${US}, orange is ${RIVAL}.`
-        : `Each point is the bits a streamer earned in that month alone: yellow is ${US}, orange is ${RIVAL}.`,
+        ? `Each point is a streamer's total bits from Jan 1 through that month: purple is ${US}, orange is ${RIVAL}.`
+        : `Each point is the bits a streamer earned in that month alone: purple is ${US}, orange is ${RIVAL}.`,
       left > 0 && 'Dashed lines and open dots include days that have not happened yet, estimated from each year-to-date daily average.',
     ],
     cumulative
-      ? 'The two lines move closer together, and the yellow line finishes on top in December.'
-      : `The yellow point is above the orange one: ${US} earned more that month and gained ground.`,
+      ? 'The two lines move closer together, and the purple line finishes on top in December.'
+      : `The purple point is above the orange one: ${US} earned more that month and gained ground.`,
   );
 }
 
@@ -643,30 +643,31 @@ const html = `<!doctype html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${YEAR} bits: ${esc(spoken.join(' vs '))}</title>
 <style>
-/* KokoNuts theme: yellow leads, pink frames, on deep plum so the yellow stays readable. */
-:root { color-scheme: dark; --bg:#1b0f20; --card:#291a30; --ink:#fff6fb; --muted:#cdb6d4; --grid:#432f4b; --axis:#8f7597; --pink:#ec64ce; --yellow:#ffdb51; --on-yellow:#2a1530; --s0:#e06c00; --s1:var(--yellow); }
+/* KokoNuts December theme: blue page, white text and outlines, purple for her lines. Cards are a deep
+   shade of the blue, because the purple would disappear on the main blue itself. */
+:root { color-scheme: dark; --bg:#273aa7; --card:#142358; --ink:#f3f6fd; --muted:#c5d0f5; --grid:#2c3d7c; --axis:#8393cc; --purple:#8968f7; --white:#f3f6fd; --on-white:#142358; --s0:#e06c00; --s1:var(--purple); }
 * { box-sizing:border-box; }
-body { background:var(--bg) radial-gradient(ellipse 900px 420px at 50% -80px, rgba(236,100,206,.28), transparent) no-repeat; color:var(--ink); font:14px/1.5 ui-rounded,"Nunito","Quicksand",system-ui,sans-serif; max-width:960px; margin:0 auto; padding:24px 16px 40px; }
-header { display:flex; align-items:center; gap:18px; padding:18px 22px; background:var(--card); border:2px solid var(--pink); border-radius:22px; }
+body { background:var(--bg) radial-gradient(ellipse 900px 420px at 50% -80px, rgba(137,104,247,.45), transparent) no-repeat; color:var(--ink); font:14px/1.5 ui-rounded,"Nunito","Quicksand",system-ui,sans-serif; max-width:960px; margin:0 auto; padding:24px 16px 40px; }
+header { display:flex; align-items:center; gap:18px; padding:18px 22px; background:var(--card); border:2px solid var(--white); border-radius:22px; }
 header .avatar { width:84px; height:84px; border-width:3px; flex:none; }
-h1 { font-size:23px; line-height:1.3; margin:0 0 8px; color:var(--yellow); }
-h2 { font-size:16px; margin:0 0 4px; color:var(--yellow); }
-h2::after { content:""; display:block; width:36px; height:3px; margin-top:5px; border-radius:2px; background:var(--pink); }
-.pill { display:inline-block; margin:0; padding:2px 12px; border-radius:99px; background:var(--pink); color:var(--on-yellow); font-weight:700; font-size:12px; }
-.card { background:var(--card); border:1px solid var(--grid); border-radius:18px; padding:16px 18px; margin-top:16px; }
+h1 { font-size:23px; line-height:1.3; margin:0 0 8px; color:var(--white); }
+h2 { font-size:16px; margin:0 0 4px; color:var(--white); }
+h2::after { content:""; display:block; width:36px; height:3px; margin-top:5px; border-radius:2px; background:var(--purple); }
+.pill { display:inline-block; margin:0; padding:2px 12px; border-radius:99px; background:var(--purple); color:var(--on-white); font-weight:700; font-size:12px; }
+.card { background:var(--card); border:1px solid var(--white); border-radius:18px; padding:16px 18px; margin-top:16px; }
 .note { color:var(--muted); margin:6px 0; }
-.guide { color:var(--muted); font-size:12px; margin:8px 0 0; } .guide + .guide { margin-top:3px; } .guide b { color:var(--yellow); }
-ul { padding-left:20px; margin:0; } li { margin:3px 0; } li::marker { color:var(--pink); }
+.guide { color:var(--muted); font-size:12px; margin:8px 0 0; } .guide + .guide { margin-top:3px; } .guide b { color:var(--white); }
+ul { padding-left:20px; margin:0; } li { margin:3px 0; } li::marker { color:var(--purple); }
 .tiles { display:flex; flex-wrap:wrap; gap:10px; margin-top:16px; }
-.tile { flex:1 1 160px; display:flex; align-items:center; gap:12px; background:var(--card); border:1px solid var(--grid); border-radius:16px; padding:10px 16px; }
+.tile { flex:1 1 160px; display:flex; align-items:center; gap:12px; background:var(--card); border:1px solid var(--white); border-radius:16px; padding:10px 16px; }
 .tile.s0, .tile.s1 { flex-basis:calc(50% - 40px); } .tile.s0 { border:2px solid var(--s0); }
-.tile.s1 { background:var(--yellow); border:2px solid var(--pink); color:var(--on-yellow); } .tile.s1 span { color:var(--on-yellow); }
+.tile.s1 { border:2px solid var(--purple); }
 .tile span { display:block; color:var(--muted); font-size:12px; } .tile b { font-size:22px; }
 .avatar { width:48px; height:48px; border-radius:50%; border:2px solid var(--s0); background:var(--s0); object-fit:cover; }
-.avatar.s1 { border-color:var(--pink); background:var(--yellow); }
-.avatar-bg.s0 { fill:var(--s0); } .avatar-bg.s1 { fill:var(--yellow); }
+.avatar.s1 { border-color:var(--purple); background:var(--card); }
+.avatar-bg.s0 { fill:var(--s0); } .avatar-bg.s1 { fill:var(--card); }
 .avatar-ring { fill:none; stroke-width:2; } .avatar-ring.s0 { stroke:var(--s0); } .avatar-ring.s1 { stroke:var(--s1); }
-.legend { display:flex; justify-content:center; gap:24px; margin:22px 0 0; font-weight:700; }
+.legend { display:flex; justify-content:center; gap:24px; width:max-content; margin:22px auto 0; padding:8px 20px; background:var(--card); border:1px solid var(--white); border-radius:99px; font-weight:700; }
 .legend span { display:flex; align-items:center; gap:8px; } .legend .avatar { width:28px; height:28px; }
 .key { display:inline-block; width:22px; height:4px; border-radius:2px; }
 .scroll { overflow-x:auto; }
@@ -683,16 +684,17 @@ svg { width:100%; min-width:640px; height:auto; display:block; } svg text { fill
 .today { stroke:var(--muted); stroke-dasharray:2 3; }
 .hit { fill:transparent; } .hit:hover { fill:var(--ink); fill-opacity:.07; }
 table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; margin-top:8px; }
-th { color:var(--pink); font-size:12px; }
+th { color:var(--muted); font-size:12px; }
 td,th { text-align:right; padding:5px 10px; border-bottom:1px solid var(--grid); white-space:nowrap; }
 td:first-child, th:first-child { text-align:left; padding-left:0; }
 tr:last-child td { border-bottom:0; }
-tr:hover td { background:rgba(236,100,206,.1); }
-#tip { position:fixed; display:none; pointer-events:none; background:var(--yellow); color:var(--on-yellow); font-weight:600; padding:5px 10px; border-radius:8px; font-size:12px; max-width:320px; }
+tr:hover td { background:rgba(137,104,247,.22); }
+#tip { position:fixed; display:none; pointer-events:none; background:var(--white); color:var(--on-white); font-weight:600; padding:5px 10px; border-radius:8px; font-size:12px; max-width:320px; }
 </style></head><body>
 <header>${avatar(1)}<div><h1>${esc(headline)}</h1>${headlineNote ? `
 <p class="note">${esc(headlineNote)}</p>` : ''}
 <p class="pill">Data through ${label(asOf)}, ${YEAR} · ${daysText(left)} left</p></div></header>
+${card(`<b>About the dates: this data runs behind.</b><p class="note">Bits show up in our data the day after they are given, and the site is updated the day after that. A date on this page is the day the bits showed up.</p><p class="note"><b>Example:</b> bits given during the stream on Friday, Dec 4 are charted under Dec 5, and you can see them here from Dec 6.</p>`)}
 <div class="tiles">${tiles}</div>
 ${card(`<ul>${findings.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>`)}
 <p class="legend">${names.map((n, s) => `<span>${avatar(s)}<i class="key" style="background:var(--s${s})"></i>${esc(n)}</span>`).join('')}</p>
