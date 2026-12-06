@@ -694,7 +694,7 @@ tr:hover td { background:rgba(137,104,247,.22); }
 <header>${avatar(1)}<div><h1>${esc(headline)}</h1>${headlineNote ? `
 <p class="note">${esc(headlineNote)}</p>` : ''}
 <p class="pill">Data through ${label(asOf)}, ${YEAR} · ${daysText(left)} left</p></div></header>
-${card(`<b>About the dates: this data runs behind.</b><p class="note">Bits show up in our data the day after they are given, and the site is updated the day after that. A date on this page is the day the bits showed up.</p><p class="note"><b>Example:</b> bits given during the stream on Friday, Dec 4 are charted under Dec 5, and you can see them here from Dec 6.</p>`)}
+${card(`<b>About the dates: this data runs one day behind.</b><p class="note">Bits show up in our data the day after they are given. A date on this page is the day the bits showed up in the data, not the day they were given.</p><p class="note"><b>Example:</b> bits given during the stream on Friday, Dec 4 are charted under Dec 5.</p>`)}
 <div class="tiles">${tiles}</div>
 ${card(`<ul>${findings.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>`)}
 <p class="legend">${names.map((n, s) => `<span>${avatar(s)}<i class="key" style="background:var(--s${s})"></i>${esc(n)}</span>`).join('')}</p>
