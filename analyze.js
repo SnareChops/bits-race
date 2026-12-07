@@ -14,6 +14,19 @@ const YEAR = 2026;
 const AVATARS = { caseoh_: 'assets/caseoh.png', KokoNuts: 'assets/koko.avif' };
 // How a handle is written in sentences. Legends and data columns keep the handle itself.
 const SPOKEN = { caseoh_: 'Caseoh' };
+// TTS commands. Every message costs at least 300 bits, and a bigger tip skips the line.
+// The command name is also the image file name in assets/ (a plain TTS has no image).
+const DANDIES = [
+  { name: 'TTS', cost: 300, plain: true }, // a normal message: no special command and no image
+  { name: 'premiumdandy', cost: 1000 },
+  { name: 'superpremiumdandy', cost: 2500 },
+  { name: 'ultrasuperpremiumdandy', cost: 5000 },
+  { name: 'kingdandy', cost: 10000 },
+  { name: 'superdandy', cost: 100000 },
+].map((d) => {
+  const file = path.join(__dirname, 'assets', `${d.name}.webp`);
+  return { ...d, image: !d.plain && fs.existsSync(file) ? `data:image/webp;base64,${fs.readFileSync(file).toString('base64')}` : null };
+});
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const DAY_MS = 86400000;
 
@@ -629,6 +642,31 @@ const avatar = (s) => (avatarData[s] ? `<img class="avatar s${s}" src="${avatarD
 const tile = (name, value, s) =>
   `<div class="tile${s === undefined ? '' : ` s${s}`}">${s === undefined ? '' : avatar(s)}<div><span>${esc(name)}</span><b>${esc(value)}</b></div></div>`;
 
+// Tonight's goal in TTS commands: each tier on its own, then one mix of the big ones. Rounded up so it covers the goal.
+function dandyCard() {
+  const goal = Math.round(perStream ?? required); // the same rounding as the rest of the page
+  if (left === 0 || goal <= 0) return '';
+  const goalText = perStream === null ? 'per day' : 'tonight';
+  const rows = DANDIES.map(
+    (d) =>
+      `<tr><td>${d.image ? `<img class="dandy" src="${d.image}" alt="">` : '<span class="dandy"></span>'}${d.plain ? d.name : `<code>${d.name}</code>`}</td><td>${fmt(d.cost)}</td><td><b>${fmt(Math.ceil(goal / d.cost))}</b></td></tr>`,
+  ).join('');
+  // Biggest tiers first, whole units only; whatever is left is covered with standard messages.
+  const mix = [];
+  let rest = goal;
+  for (const d of [...DANDIES].reverse().slice(0, -1)) {
+    const n = Math.floor(rest / d.cost);
+    if (n > 0) mix.push(`${fmt(n)} <code>${d.name}</code>`);
+    rest -= n * d.cost;
+  }
+  if (rest > 0) mix.push(`${fmt(Math.ceil(rest / DANDIES[0].cost))} ${DANDIES[0].name}`);
+  return card(
+    `<h2>Tonight's goal in dandies</h2><p class="note">${goalText === 'tonight' ? 'Tonight' : 'Per day'}, the campaign needs <b>${fmt(goal)}</b> bits. Here is that in TTS commands.</p>` +
+      `<div class="scroll"><table><tr><th>Command</th><th>Bits each</th><th>Needed if only this one</th></tr>${rows}</table></div>` +
+      `<p class="guide"><b>Or a mix:</b> ${mix.join(' + ')} (rounded up).</p>`,
+  );
+}
+
 const tiles = [
   tile(`${RIVAL} total`, fmt(total[0]), 0),
   tile(`${US} total`, fmt(total[1]), 1),
@@ -671,6 +709,8 @@ ul { padding-left:20px; margin:0; } li { margin:3px 0; } li::marker { color:var(
 .legend span { display:flex; align-items:center; gap:8px; } .legend .avatar { width:28px; height:28px; }
 .key { display:inline-block; width:22px; height:4px; border-radius:2px; }
 .scroll { overflow-x:auto; }
+code { background:rgba(137,104,247,.25); border-radius:6px; padding:1px 6px; font-size:13px; }
+.dandy { display:inline-block; width:40px; height:40px; object-fit:contain; vertical-align:middle; margin-right:10px; }
 svg { width:100%; min-width:640px; height:auto; display:block; } svg text { fill:var(--muted); font-size:11px; } svg .label { fill:var(--ink); }
 .grid { stroke:var(--grid); } .axis { stroke:var(--axis); }
 .line { fill:none; stroke-width:2.5; stroke-linejoin:round; stroke-linecap:round; }
@@ -697,6 +737,7 @@ tr:hover td { background:rgba(137,104,247,.22); }
 ${card(`<b>About the dates: this data runs one day behind.</b><p class="note">Bits show up in our data the day after they are given. A date on this page is the day the bits showed up in the data, not the day they were given.</p><p class="note"><b>Example:</b> bits given during the stream on Friday, Dec 4 are charted under Dec 5.</p>`)}
 <div class="tiles">${tiles}</div>
 ${card(`<ul>${findings.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>`)}
+${dandyCard()}
 <p class="legend">${names.map((n, s) => `<span>${avatar(s)}<i class="key" style="background:var(--s${s})"></i>${esc(n)}</span>`).join('')}</p>
 ${seasonChart()}
 ${paceChart()}
