@@ -395,9 +395,35 @@ function dayTicks() {
   }
   return svg;
 }
+const HOVER_NOTE = `Hover a point to see the difference between the lines (${US} minus the other line). Green means it improved since the previous point, red means it got worse.`;
 const polyline = (pts, cls) => `<polyline class="line ${cls}" points="${pts.map(([a, b]) => `${a},${b}`).join(' ')}"/>`;
 const dot = (cx, cy, cls, tip) =>
-  `<circle class="dot ${cls}" cx="${cx}" cy="${cy}" r="4"/><circle class="hit" cx="${cx}" cy="${cy}" r="9" data-tip="${esc(tip)}"/>`;
+  `<circle class="dot ${cls}" cx="${cx}" cy="${cy}" r="4"/>${tip ? `<circle class="hit" cx="${cx}" cy="${cy}" r="9" data-tip="${esc(tip)}"/>` : ''}`;
+// A hover column. With "cmp", hovering also draws a vertical line between the two graphed lines, labelled with
+// their difference (the campaign's line minus the other). The line is green if that difference improved since the
+// previous point, red if it got worse, and white when there is nothing to compare with.
+//   cmp: { a, b } are the two y positions, diff is the difference, prev the previous point's difference (or null).
+function hoverSlot(x0, x1, tip, cmp) {
+  const rect = `<rect class="hit" x="${x0}" y="${T}" width="${x1 - x0}" height="${H - T - B}" data-tip="${esc(tip)}"/>`;
+  if (!cmp) return `<g class="slot">${rect}</g>`;
+  const change = cmp.prev === null ? null : cmp.diff - cmp.prev;
+  const cls = change === null || change === 0 ? 'flat' : change > 0 ? 'up' : 'down';
+  const x = (x0 + x1) / 2;
+  const [top, bottom] = [Math.min(cmp.a, cmp.b), Math.max(cmp.a, cmp.b)];
+  const mid = (top + bottom) / 2;
+  const left = x > W - R - 100; // near the right edge the label goes on the left of the line
+  const lx = left ? x - 8 : x + 8;
+  const anchor = left ? 'end' : 'start';
+  return (
+    `<g class="slot">${rect}<g class="cmp ${cls}">` +
+    `<line x1="${x}" x2="${x}" y1="${top}" y2="${bottom}"/>` +
+    `<circle cx="${x}" cy="${top}" r="3"/><circle cx="${x}" cy="${bottom}" r="3"/>` +
+    `<text x="${lx}" y="${mid - (change === null ? 0 : 2)}" text-anchor="${anchor}" class="big">${signed(cmp.diff)}</text>` +
+    (change === null ? '' : `<text x="${lx}" y="${mid + 12}" text-anchor="${anchor}">${signed(change)} since previous</text>`) +
+    `</g></g>`
+  );
+}
+const withChange = (diff, prev) => `difference ${signed(diff)}${prev === null ? '' : ` (${signed(diff - prev)} since the previous point)`}`;
 // A round profile image centred on (cx, cy), ringed in the streamer's color.
 function svgAvatar(s, cx, cy, r) {
   if (!avatarData[s]) return '';
@@ -517,9 +543,21 @@ function paceChart() {
   for (const s of series) {
     if (!s.days.length) continue;
     svg += polyline(s.days.map((n) => [dayX(n), y(s.value(n))]), s.cls);
-    for (const n of s.days) svg += dot(dayX(n), y(s.value(n)), s.cls, `${label(n)}: ${s.text} ${fmt(s.value(n))} per day`);
+    for (const n of s.days) svg += dot(dayX(n), y(s.value(n)), s.cls, '');
     const n = s.days.at(-1);
     ends.push({ y: y(s.value(n)), text: `${s.cls === 's1' ? '7-day avg' : 'Needed'} ${short(s.value(n))}` });
+  }
+  const slotW = (W - L - R) / (YEAR_DAYS - first.n + 1);
+  const gapOn = (n) => (actualDays.includes(n) ? lastDays(1, k, n) - requiredAt(n) : null);
+  for (const n of reqDays) {
+    const diff = gapOn(n);
+    if (diff === null) {
+      svg += hoverSlot(dayX(n) - slotW / 2, dayX(n) + slotW / 2, `${label(n)}: needed ${fmt(requiredAt(n))} per day`);
+      continue;
+    }
+    const prev = gapOn(n - 1);
+    const tip = `${label(n)}: ${US} 7-day avg ${fmt(lastDays(1, k, n))}, needed ${fmt(requiredAt(n))} per day, ${withChange(diff, prev)}`;
+    svg += hoverSlot(dayX(n) - slotW / 2, dayX(n) + slotW / 2, tip, { a: y(lastDays(1, k, n)), b: y(requiredAt(n)), diff, prev });
   }
   svg += endLabels(ends);
   return wrap(
@@ -529,6 +567,7 @@ function paceChart() {
       `Purple is the average bits per day ${US} earned over the previous 7 days, starting on the 7th day of data.`,
       `The dashed line is how many bits per day she needed from that date to finish first, assuming ${RIVAL} keeps his year-to-date average.`,
       values.some((v) => v > f.max) && 'Values too large for the graph are held at the top.',
+      HOVER_NOTE,
     ],
     'The purple line is at or above the dashed line. A falling dashed line also means the target is getting easier.',
   );
@@ -575,7 +614,8 @@ function seasonChart() {
   for (const n of range(start, YEAR_DAYS)) {
     const [a, b] = [at(0, n), at(1, n)];
     const tip = `${label(n)}${n > asOf ? ' (best guess)' : ''}: ${RIVAL} ${fmt(a)}, ${US} ${fmt(b)}, ${a >= b ? RIVAL : US} ahead by ${fmt(Math.abs(a - b))}`;
-    svg += `<rect class="hit" x="${dayX(n) - slot / 2}" y="${T}" width="${slot}" height="${H - T - B}" data-tip="${esc(tip)}"/>`;
+    const prev = n > start ? at(1, n - 1) - at(0, n - 1) : null;
+    svg += hoverSlot(dayX(n) - slot / 2, dayX(n) + slot / 2, tip, { a: f.y(a), b: f.y(b), diff: b - a, prev });
   }
   return wrap(
     'November and December: the race',
@@ -585,6 +625,7 @@ function seasonChart() {
       'Solid dots are real data.',
       left > 0 &&
         'The dashed lines are the best guess if each keeps their year-to-date daily average, and the shading runs from their weakest month’s pace to their best.',
+      HOVER_NOTE,
       'The bottom of the graph is not 0.',
     ],
     `The space between the lines shrinks, and the purple line ends above the orange one on Dec 31.${left > 0 ? ' Overlapping shading would mean a win is within reach of past monthly paces.' : ''}`,
@@ -612,10 +653,17 @@ function monthChart(title, cumulative) {
     svg += polyline(solid.map((p) => p.at), `s${s}`);
     if (dashed.length) svg += polyline([...solid.slice(-1), ...dashed].map((p) => p.at), `s${s} projected`);
     for (const p of pts) {
-      const so = p.r.projected && p.r.actual ? ` (so far ${fmt(p.r.actual[s])} in the month)` : '';
-      svg += dot(...p.at, `s${s}${p.r.projected ? ' open' : ''}`, `${spoken[s]}, ${MONTHS[p.i]}${p.r.projected ? ' projected' : ''}: ${fmt(p.v)}${so}`);
+      svg += dot(...p.at, `s${s}${p.r.projected ? ' open' : ''}`, '');
     }
     ends.push({ y: pts.at(-1).at[1], text: `${names[s]} ${short(pts.at(-1).v)}` });
+  });
+  const colW = (W - L - R) / 11;
+  yearMonths.forEach((r, i) => {
+    const [a, b] = [value(i, 0), value(i, 1)];
+    const prev = i > 0 ? value(i - 1, 1) - value(i - 1, 0) : null;
+    const sofar = r.projected && r.actual ? ` (so far ${fmt(r.actual[0])} and ${fmt(r.actual[1])} in the month)` : '';
+    const tip = `${MONTHS[i]}${r.projected ? ' projected' : ''}: ${RIVAL} ${fmt(a)}, ${US} ${fmt(b)}${sofar}, ${withChange(b - a, prev)}`;
+    svg += hoverSlot(Math.max(L, monthX(i) - colW / 2), Math.min(W - R, monthX(i) + colW / 2), tip, { a: f.y(a), b: f.y(b), diff: b - a, prev });
   });
   svg += endLabels(ends);
   return wrap(
@@ -626,6 +674,7 @@ function monthChart(title, cumulative) {
         ? `Each point is a streamer's total bits from Jan 1 through that month: purple is ${US}, orange is ${RIVAL}.`
         : `Each point is the bits a streamer earned in that month alone: purple is ${US}, orange is ${RIVAL}.`,
       left > 0 && 'Dashed lines and open dots include days that have not happened yet, estimated from each year-to-date daily average.',
+      HOVER_NOTE,
     ],
     cumulative
       ? 'The two lines move closer together, and the purple line finishes on top in December.'
@@ -722,6 +771,12 @@ svg { width:100%; min-width:640px; height:auto; display:block; } svg text { fill
 .break { stroke:var(--card); stroke-width:2; }
 .band.s0 { fill:var(--s0); fill-opacity:.18; } .band.s1 { fill:var(--s1); fill-opacity:.18; }
 .today { stroke:var(--muted); stroke-dasharray:2 3; }
+.slot .cmp { display:none; pointer-events:none; } .slot:hover .cmp { display:block; }
+.cmp line { stroke-width:3; stroke-linecap:round; } .cmp circle { stroke:none; }
+.cmp text { font-size:11px; font-weight:600; paint-order:stroke; stroke:var(--card); stroke-width:4px; stroke-linejoin:round; } .cmp text.big { font-size:13px; font-weight:800; }
+.cmp.up line, .cmp.up circle { stroke:#3ddc84; fill:#3ddc84; } .cmp.up text { fill:#3ddc84; }
+.cmp.down line, .cmp.down circle { stroke:#ff6b6b; fill:#ff6b6b; } .cmp.down text { fill:#ff6b6b; }
+.cmp.flat line, .cmp.flat circle { stroke:var(--ink); fill:var(--ink); } .cmp.flat text { fill:var(--ink); }
 .hit { fill:transparent; } .hit:hover { fill:var(--ink); fill-opacity:.07; }
 table { width:100%; border-collapse:collapse; font-variant-numeric:tabular-nums; margin-top:8px; }
 th { color:var(--muted); font-size:12px; }
