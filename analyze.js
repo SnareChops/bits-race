@@ -215,7 +215,7 @@ const STREAM_MIN = 5000;
 const SCHEDULE_FROM = doy(12, 1);
 const STREAM_WEEKDAYS = [6, 0, 1, 2]; // data days: Sat, Sun, Mon, Tue
 const EXTRA_STREAMS = [];
-const SKIPPED_STREAMS = ['12/27']; // Koko is off Sat Dec 26 (shows up in the data on Dec 27)
+const SKIPPED_STREAMS = [];
 const listed = (list, n) => list.includes(`${dateOf(n).getUTCMonth() + 1}/${dateOf(n).getUTCDate()}`);
 const scheduled = (n) => listed(EXTRA_STREAMS, n) || (STREAM_WEEKDAYS.includes(dateOf(n).getUTCDay()) && !listed(SKIPPED_STREAMS, n));
 const realStreams = [0, 1].map((s) =>
