@@ -216,6 +216,8 @@ const SCHEDULE_FROM = doy(12, 1);
 const STREAM_WEEKDAYS = [6, 0, 1, 2]; // data days: Sat, Sun, Mon, Tue
 const EXTRA_STREAMS = [];
 const SKIPPED_STREAMS = [];
+// A special event: the stream on Sat Dec 26 is "Money Monday". Use the M/D the bits show up in the data (Dec 27).
+const EVENT = { name: 'Money Monday', n: doy(12, 27), blurb: 'a special stream on Dec 26 (even though it is not a Monday)' };
 const listed = (list, n) => list.includes(`${dateOf(n).getUTCMonth() + 1}/${dateOf(n).getUTCDate()}`);
 const scheduled = (n) => listed(EXTRA_STREAMS, n) || (STREAM_WEEKDAYS.includes(dateOf(n).getUTCDay()) && !listed(SKIPPED_STREAMS, n));
 const realStreams = [0, 1].map((s) =>
@@ -716,6 +718,32 @@ function dandyCard() {
   );
 }
 
+// What the event stream has to bring in so that normal streams do the rest. Only shown until the event is in the data.
+function eventCard() {
+  if (left === 0 || EVENT.n <= asOf || !scheduled(EVENT.n)) return '';
+  const typical = median(realStreams[1]);
+  const others = streamsLeft - 1; // scheduled streams after today, not counting the event
+  const base = scenarios.find((c) => c.name.includes('base case'));
+  const goalFor = (c) => Math.max(0, Math.ceil(c.need - typical * others));
+  const dollars = (bits) => `$${fmt(bits / 100)}`;
+  const rows = scenarios.map((c) => {
+    const g = goalFor(c);
+    return [c.name, fmt(c.rate), fmt(g), dollars(g), fmt(Math.ceil(g / 10000)), fmt(Math.ceil(g / 100000))];
+  });
+  const g = goalFor(base);
+  return card(
+    `<h2>${esc(EVENT.name)}</h2>` +
+      `<p class="note">${esc(US)} is holding ${esc(EVENT.name)}, ${EVENT.blurb}. The bits show up in the data on ${label(EVENT.n)}.</p>` +
+      `<p class="guide"><b>The goal: ${fmt(g)} bits (${dollars(g)}) in that one stream.</b> That is ${fmt(Math.ceil(g / 10000))} king dandies, or ${fmt(Math.ceil(g / 100000))} superdandies.</p>` +
+      `<p class="note">How it is worked out: ${esc(US)} needs ${fmt(base.need)} more bits by Dec 31 to finish first (if ${esc(RIVAL)} keeps his year average). The other ${others} scheduled streams are assumed to bring in a typical ${fmt(typical)} each (the median stream since ${label(first.n)}), which covers ${fmt(typical * others)}. ${esc(EVENT.name)} has to cover the rest. Small bits on off days are not counted, so the real goal could be a bit lower.</p>` +
+      `<div class="scroll">${htmlTable(
+        [`${RIVAL} pace`, 'Their per day', `${EVENT.name} goal (bits)`, 'In dollars (1 bit = 1 cent)', 'King dandies', 'Superdandies'],
+        rows,
+      )}</div>` +
+      `<p class="note">Without it, normal streams all the way leave ${esc(US)} about ${fmt(g)} bits short of first place for the year.</p>`,
+  );
+}
+
 const tiles = [
   tile(`${RIVAL} total`, fmt(total[0]), 0),
   tile(`${US} total`, fmt(total[1]), 1),
@@ -793,6 +821,7 @@ ${card(`<b>About the dates: this data runs one day behind.</b><p class="note">Bi
 <div class="tiles">${tiles}</div>
 ${card(`<ul>${findings.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>`)}
 ${dandyCard()}
+${eventCard()}
 <p class="legend">${names.map((n, s) => `<span>${avatar(s)}<i class="key" style="background:var(--s${s})"></i>${esc(n)}</span>`).join('')}</p>
 ${seasonChart()}
 ${paceChart()}
