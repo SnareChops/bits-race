@@ -712,7 +712,7 @@ function dandyCard() {
   }
   if (rest > 0) mix.push(`${fmt(Math.ceil(rest / DANDIES[0].cost))} ${DANDIES[0].name}`);
   return card(
-    `<h2>Tonight's goal in dandies</h2><p class="note">${goalText === 'tonight' ? 'Tonight' : 'Per day'}, the campaign needs <b>${fmt(goal)}</b> bits. Here is that in TTS commands.</p>` +
+    `<h2>Tonight's goal in dandies</h2><p class="note">${goalText === 'tonight' ? 'Tonight' : 'Per day'}, the campaign needs <b>${fmt(goal)}</b> bits. Here is that in TTS monkeys.</p>` +
       `<div class="scroll"><table><tr><th>Command</th><th>Bits each</th><th>Needed if only this one</th></tr>${rows}</table></div>` +
       `<p class="guide"><b>Or a mix:</b> ${mix.join(' + ')} (rounded up).</p>`,
   );
