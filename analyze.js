@@ -519,11 +519,11 @@ function dailyChart() {
     'Bits per day',
     svg,
     [
-      `Each bar is one day's bits: gold is ${US}, orange is ${RIVAL}.`,
+      `Each bar is one day's bits: {accent} is ${US}, orange is ${RIVAL}.`,
       'No bar means no stream.',
       clipped.length > 0 && 'A bar with a slash runs past the top of the graph, and its value is printed above it.',
     ],
-    `Gold bars taller than the orange bars beside them, or standing alone: ${US} closed the gap on those days.`,
+    `{Accent} bars taller than the orange bars beside them, or standing alone: ${US} closed the gap on those days.`,
   );
 }
 
@@ -566,12 +566,12 @@ function paceChart() {
     `Is ${US} on pace?`,
     svg,
     [
-      `Gold is the average bits per day ${US} earned over the previous 7 days, starting on the 7th day of data.`,
+      `{Accent} is the average bits per day ${US} earned over the previous 7 days, starting on the 7th day of data.`,
       `The dashed line is how many bits per day she needed from that date to finish first, assuming ${RIVAL} keeps his year-to-date average.`,
       values.some((v) => v > f.max) && 'Values too large for the graph are held at the top.',
       HOVER_NOTE,
     ],
-    'The gold line is at or above the dashed line. A falling dashed line also means the target is getting easier.',
+    'The {accent} line is at or above the dashed line. A falling dashed line also means the target is getting easier.',
   );
 }
 
@@ -623,14 +623,14 @@ function seasonChart() {
     'November and December: the race',
     svg,
     [
-      `Each line is a streamer's total bits for ${YEAR}, day by day: gold is ${US}, orange is ${RIVAL}.`,
+      `Each line is a streamer's total bits for ${YEAR}, day by day: {accent} is ${US}, orange is ${RIVAL}.`,
       'Solid dots are real data.',
       left > 0 &&
         'The dashed lines are the best guess if each keeps their year-to-date daily average, and the shading runs from their weakest month’s pace to their best.',
       HOVER_NOTE,
       'The bottom of the graph is not 0.',
     ],
-    `The space between the lines shrinks, and the gold line ends above the orange one on Dec 31.${left > 0 ? ' Overlapping shading would mean a win is within reach of past monthly paces.' : ''}`,
+    `The space between the lines shrinks, and the {accent} line ends above the orange one on Dec 31.${left > 0 ? ' Overlapping shading would mean a win is within reach of past monthly paces.' : ''}`,
   );
 }
 
@@ -673,14 +673,14 @@ function monthChart(title, cumulative) {
     svg,
     [
       cumulative
-        ? `Each point is a streamer's total bits from Jan 1 through that month: gold is ${US}, orange is ${RIVAL}.`
-        : `Each point is the bits a streamer earned in that month alone: gold is ${US}, orange is ${RIVAL}.`,
+        ? `Each point is a streamer's total bits from Jan 1 through that month: {accent} is ${US}, orange is ${RIVAL}.`
+        : `Each point is the bits a streamer earned in that month alone: {accent} is ${US}, orange is ${RIVAL}.`,
       left > 0 && 'Dashed lines and open dots include days that have not happened yet, estimated from each year-to-date daily average.',
       HOVER_NOTE,
     ],
     cumulative
-      ? 'The two lines move closer together, and the gold line finishes on top in December.'
-      : `The gold point is above the orange one: ${US} earned more that month and gained ground.`,
+      ? 'The two lines move closer together, and the {accent} line finishes on top in December.'
+      : `The {accent} point is above the orange one: ${US} earned more that month and gained ground.`,
   );
 }
 
@@ -697,6 +697,8 @@ const tile = (name, value, s) =>
 function dandyCard() {
   const goal = Math.round(perStream ?? required); // the same rounding as the rest of the page
   if (left === 0 || goal <= 0) return '';
+  // On the day of the event stream, the event card has the real goal, so this one would only confuse.
+  if (EVENT.n === asOf + 1) return '';
   const goalText = perStream === null ? 'per day' : 'tonight';
   const rows = DANDIES.map(
     (d) =>
@@ -754,25 +756,35 @@ const tiles = [
 ].join('');
 
 const html = `<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
+<html lang="en" data-theme="koko"><head><meta charset="utf-8">
+<script>try{var t=localStorage.getItem("theme");if(["koko","snowko","hohonuts"].includes(t))document.documentElement.dataset.theme=t}catch(e){}</script>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${YEAR} bits: ${esc(spoken.join(' vs '))}</title>
 <style>
-/* KokoNuts Christmas theme: red page, cream text and outlines, gold for her lines. Cards are deep green,
-   because gold on the red page itself would be hard to read. */
-:root { color-scheme: dark; --bg:#9e1b2c; --card:#0c3a27; --ink:#f8f5ee; --muted:#cfe6d8; --grid:#1d5a3f; --axis:#7fb59a; --accent:#ffd24a; --white:#f8f5ee; --on-white:#0c3a27; --s0:#e06c00; --s1:var(--accent); }
+/* Three themes, picked with the buttons at the top right (and remembered in the browser):
+   Koko (yellow and pink, the default), SnowKo (blue and white, her December look) and HoHoNuts (red and green).
+   Cards are always a deep shade of the page color, because her accent color would disappear on the page itself. */
+:root, :root[data-theme="koko"] { color-scheme: dark; --bg:#ba6392; --card:#1f1519; --ink:#ffedcb; --muted:#dccbc0; --grid:#3d2b33; --axis:#9a8189; --accent:#eec062; --accent-rgb:238,192,98; --mark:#fd5df8; --glow:rgba(255,237,203,.28); --accent-name:"yellow"; --accent-name-cap:"Yellow"; --white:#ffedcb; --on-white:#1f1519; --s0:#e06c00; --s1:var(--accent); }
+:root[data-theme="snowko"] { --bg:#273aa7; --card:#142358; --ink:#f3f6fd; --muted:#c5d0f5; --grid:#2c3d7c; --axis:#8393cc; --accent:#8968f7; --accent-rgb:137,104,247; --mark:#8968f7; --glow:rgba(137,104,247,.45); --accent-name:"purple"; --accent-name-cap:"Purple"; --white:#f3f6fd; --on-white:#142358; }
+:root[data-theme="hohonuts"] { --bg:#9e1b2c; --card:#0c3a27; --ink:#f8f5ee; --muted:#cfe6d8; --grid:#1d5a3f; --axis:#7fb59a; --accent:#ffd24a; --accent-rgb:255,210,74; --mark:#ffd24a; --glow:rgba(255,210,74,.45); --accent-name:"gold"; --accent-name-cap:"Gold"; --white:#f8f5ee; --on-white:#0c3a27; }
+.cn::after { content:var(--accent-name); } .cnc::after { content:var(--accent-name-cap); }
+.themes { display:flex; justify-content:flex-end; gap:8px; margin:0 0 10px; }
+.themes button { width:38px; height:38px; padding:0; display:grid; place-items:center; font-size:20px; line-height:1; cursor:pointer; color:var(--ink); background:var(--card); border:1px solid var(--white); border-radius:50%; }
+.themes button svg { width:22px; min-width:0; height:22px; }
+.themes button:hover { background:rgba(var(--accent-rgb),.35); }
+.themes button[aria-pressed="true"] { border:3px solid var(--accent); }
 * { box-sizing:border-box; }
-body { background:var(--bg) radial-gradient(ellipse 900px 420px at 50% -80px, rgba(255,210,74,.45), transparent) no-repeat; color:var(--ink); font:14px/1.5 ui-rounded,"Nunito","Quicksand",system-ui,sans-serif; max-width:960px; margin:0 auto; padding:24px 16px 40px; }
+body { background:var(--bg) radial-gradient(ellipse 900px 420px at 50% -80px, var(--glow), transparent) no-repeat; color:var(--ink); font:14px/1.5 ui-rounded,"Nunito","Quicksand",system-ui,sans-serif; max-width:960px; margin:0 auto; padding:24px 16px 40px; }
 header { display:flex; align-items:center; gap:18px; padding:18px 22px; background:var(--card); border:2px solid var(--white); border-radius:22px; }
 header .avatar { width:84px; height:84px; border-width:3px; flex:none; }
 h1 { font-size:23px; line-height:1.3; margin:0 0 8px; color:var(--white); }
 h2 { font-size:16px; margin:0 0 4px; color:var(--white); }
-h2::after { content:""; display:block; width:36px; height:3px; margin-top:5px; border-radius:2px; background:var(--accent); }
+h2::after { content:""; display:block; width:36px; height:3px; margin-top:5px; border-radius:2px; background:var(--mark); }
 .pill { display:inline-block; margin:0; padding:2px 12px; border-radius:99px; background:var(--accent); color:var(--on-white); font-weight:700; font-size:12px; }
 .card { background:var(--card); border:1px solid var(--white); border-radius:18px; padding:16px 18px; margin-top:16px; }
 .note { color:var(--muted); margin:6px 0; }
 .guide { color:var(--muted); font-size:12px; margin:8px 0 0; } .guide + .guide { margin-top:3px; } .guide b { color:var(--white); }
-ul { padding-left:20px; margin:0; } li { margin:3px 0; } li::marker { color:var(--accent); }
+ul { padding-left:20px; margin:0; } li { margin:3px 0; } li::marker { color:var(--mark); }
 .tiles { display:flex; flex-wrap:wrap; gap:10px; margin-top:16px; }
 .tile { flex:1 1 160px; display:flex; align-items:center; gap:12px; background:var(--card); border:1px solid var(--white); border-radius:16px; padding:10px 16px; }
 .tile.s0, .tile.s1 { flex-basis:calc(50% - 40px); } .tile.s0 { border:2px solid var(--s0); }
@@ -786,7 +798,7 @@ ul { padding-left:20px; margin:0; } li { margin:3px 0; } li::marker { color:var(
 .legend span { display:flex; align-items:center; gap:8px; } .legend .avatar { width:28px; height:28px; }
 .key { display:inline-block; width:22px; height:4px; border-radius:2px; }
 .scroll { overflow-x:auto; }
-code { background:rgba(255,210,74,.25); border-radius:6px; padding:1px 6px; font-size:13px; }
+code { background:rgba(var(--accent-rgb),.25); border-radius:6px; padding:1px 6px; font-size:13px; }
 .dandy { display:inline-block; width:40px; height:40px; object-fit:contain; vertical-align:middle; margin-right:10px; }
 svg { width:100%; min-width:640px; height:auto; display:block; } svg text { fill:var(--muted); font-size:11px; } svg .label { fill:var(--ink); }
 .grid { stroke:var(--grid); } .axis { stroke:var(--axis); }
@@ -811,9 +823,14 @@ th { color:var(--muted); font-size:12px; }
 td,th { text-align:right; padding:5px 10px; border-bottom:1px solid var(--grid); white-space:nowrap; }
 td:first-child, th:first-child { text-align:left; padding-left:0; }
 tr:last-child td { border-bottom:0; }
-tr:hover td { background:rgba(255,210,74,.22); }
+tr:hover td { background:rgba(var(--accent-rgb),.22); }
 #tip { position:fixed; display:none; pointer-events:none; background:var(--white); color:var(--on-white); font-weight:600; padding:5px 10px; border-radius:8px; font-size:12px; max-width:320px; }
 </style></head><body>
+<nav class="themes" aria-label="Color theme">
+<button type="button" data-theme-pick="koko" title="Koko theme (yellow and pink)" aria-label="Koko theme">🐵</button>
+<button type="button" data-theme-pick="snowko" title="SnowKo theme (blue and white)" aria-label="SnowKo theme"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="10" fill="#f3f6fd" stroke="#9fb3e8" stroke-width="1.5"/><path d="M5.5 15.5a8 8 0 0 0 13 0" fill="none" stroke="#b9c8f0" stroke-width="2" stroke-linecap="round"/><circle cx="8.5" cy="8.5" r="2.2" fill="#fff"/></svg></button>
+<button type="button" data-theme-pick="hohonuts" title="HoHoNuts theme (red and green)" aria-label="HoHoNuts theme">🎄</button>
+</nav>
 <header>${avatar(1)}<div><h1>${esc(headline)}</h1>${headlineNote ? `
 <p class="note">${esc(headlineNote)}</p>` : ''}
 <p class="pill">Data through ${label(asOf)}, ${YEAR} · ${daysText(left)} left</p></div></header>
@@ -854,6 +871,15 @@ ${card(`<h2>Monthly data</h2>${htmlTable(
 )}`)}
 <div id="tip"></div>
 <script>
+const root = document.documentElement;
+const picks = document.querySelectorAll('[data-theme-pick]');
+const showTheme = () => picks.forEach((b) => b.setAttribute('aria-pressed', String(b.dataset.themePick === root.dataset.theme)));
+picks.forEach((b) => b.addEventListener('click', () => {
+  root.dataset.theme = b.dataset.themePick;
+  try { localStorage.setItem('theme', b.dataset.themePick); } catch (e) {}
+  showTheme();
+}));
+showTheme();
 const tip = document.getElementById('tip');
 document.addEventListener('pointermove', (e) => {
   const text = e.target.dataset && e.target.dataset.tip;
@@ -868,5 +894,5 @@ document.addEventListener('pointermove', (e) => {
 `;
 
 const out = path.join(__dirname, 'index.html');
-fs.writeFileSync(out, html);
+fs.writeFileSync(out, html.replaceAll('{accent}', '<span class="cn"></span>').replaceAll('{Accent}', '<span class="cnc"></span>'));
 console.log(`\nCharts written to ${out}`);
