@@ -214,7 +214,8 @@ const STREAM_MIN = 5000;
 // For extra or skipped streams, add the M/D date the bits show up in the data (the day after the stream).
 const SCHEDULE_FROM = doy(12, 1);
 const STREAM_WEEKDAYS = [6, 0, 1, 2]; // data days: Sat, Sun, Mon, Tue
-const EXTRA_STREAMS = [];
+// Koko added streams on Tue Dec 29 and Wed Dec 30, which show up in the data on Dec 30 and Dec 31.
+const EXTRA_STREAMS = ['12/30', '12/31'];
 const SKIPPED_STREAMS = [];
 // A special event: the stream on Sat Dec 26 is "Money Monday". Use the M/D the bits show up in the data (Dec 27).
 const EVENT = { name: 'Money Monday', n: doy(12, 27), blurb: 'a special stream on Dec 26 (even though it is not a Monday)' };
@@ -265,6 +266,7 @@ if (left > 0) {
 // Scheduled streams still to come, and what each needs to bring in to cover every remaining day.
 let streamsLeft = 0;
 for (let n = asOf + 1; n <= YEAR_DAYS; n++) if (scheduled(n)) streamsLeft++;
+const extraLeft = Array.from({ length: YEAR_DAYS - asOf }, (_, i) => asOf + 1 + i).filter((n) => listed(EXTRA_STREAMS, n)).length;
 const perStream = streamsLeft > 0 ? (required * left) / streamsLeft : null;
 
 // ---------- verdict ----------
@@ -311,7 +313,7 @@ if (left > 0) {
     );
     if (perStream !== null) {
       findings.push(
-        `${US} has ${streamsLeft} scheduled stream${streamsLeft === 1 ? '' : 's'} left (Friday to Monday), so the requirement is ${fmt(perStream)} per stream. Their median stream since ${label(first.n)} was ${fmt(median(realStreams[1]))}.`,
+        `${US} has ${streamsLeft} scheduled stream${streamsLeft === 1 ? '' : 's'} left (Friday to Monday${extraLeft ? `, plus ${extraLeft} extra` : ''}), so the requirement is ${fmt(perStream)} per stream. Their median stream since ${label(first.n)} was ${fmt(median(realStreams[1]))}.`,
       );
     }
     // Called out only when a single day dominates the daily data.
@@ -746,6 +748,11 @@ function eventCard() {
   );
 }
 
+// Shown while the last day of data is still being filled in (a stream that ran past midnight).
+const PROVISIONAL = { n: doy(12, 27), text: 'Not all of the data from Money Monday is in yet. The stream ran past midnight, so the rest of its bits will show up in the data on Dec 28. Until then, totals, the gap and the goals on this page are a little too low.' };
+const provisionalCard = () =>
+  asOf === PROVISIONAL.n ? card(`<b>Money Monday data is not complete.</b><p class="note">${esc(PROVISIONAL.text)}</p>`) : '';
+
 const tiles = [
   tile(`${RIVAL} total`, fmt(total[0]), 0),
   tile(`${US} total`, fmt(total[1]), 1),
@@ -835,6 +842,7 @@ tr:hover td { background:rgba(var(--accent-rgb),.22); }
 <p class="note">${esc(headlineNote)}</p>` : ''}
 <p class="pill">Data through ${label(asOf)}, ${YEAR} · ${daysText(left)} left</p></div></header>
 ${card(`<b>About the dates: this data runs one day behind.</b><p class="note">Bits show up in our data the day after they are given. A date on this page is the day the bits showed up in the data, not the day they were given.</p><p class="note"><b>Example:</b> bits given during the stream on Friday, Dec 4 are charted under Dec 5.</p>`)}
+${provisionalCard()}
 <div class="tiles">${tiles}</div>
 ${card(`<ul>${findings.map((f) => `<li>${esc(f)}</li>`).join('')}</ul>`)}
 ${dandyCard()}
