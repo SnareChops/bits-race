@@ -695,13 +695,13 @@ const avatar = (s) => (avatarData[s] ? `<img class="avatar s${s}" src="${avatarD
 const tile = (name, value, s) =>
   `<div class="tile${s === undefined ? '' : ` s${s}`}">${s === undefined ? '' : avatar(s)}<div><span>${esc(name)}</span><b>${esc(value)}</b></div></div>`;
 
-// Tonight's goal in TTS commands: each tier on its own, then one mix of the big ones. Rounded up so it covers the goal.
+// The goal for the rest of the month in TTS commands: each tier on its own, then one mix of the big ones. Rounded up so it covers the goal.
 function dandyCard() {
-  const goal = Math.round(perStream ?? required); // the same rounding as the rest of the page
+  const goal = Math.round(required * left); // everything still needed by Dec 31
   if (left === 0 || goal <= 0) return '';
   // On the day of the event stream, the event card has the real goal, so this one would only confuse.
   if (EVENT.n === asOf + 1) return '';
-  const goalText = perStream === null ? 'per day' : 'tonight';
+  const streamText = streamsLeft > 0 ? `with ${streamsLeft} stream${streamsLeft === 1 ? '' : 's'} left` : 'and no streams are scheduled';
   const rows = DANDIES.map(
     (d) =>
       `<tr><td>${d.image ? `<img class="dandy" src="${d.image}" alt="">` : '<span class="dandy"></span>'}${d.plain ? d.name : `<code>${d.name}</code>`}</td><td>${fmt(d.cost)}</td><td><b>${fmt(Math.ceil(goal / d.cost))}</b></td></tr>`,
@@ -716,7 +716,7 @@ function dandyCard() {
   }
   if (rest > 0) mix.push(`${fmt(Math.ceil(rest / DANDIES[0].cost))} ${DANDIES[0].name}`);
   return card(
-    `<h2>Tonight's goal in dandies</h2><p class="note">${goalText === 'tonight' ? 'Tonight' : 'Per day'}, the campaign needs <b>${fmt(goal)}</b> bits. Here is that in TTS monkeys.</p>` +
+    `<h2>The goal in dandies</h2><p class="note">To finish first, the campaign needs <b>${fmt(goal)}</b> more bits by Dec 31, ${streamText}${streamsLeft > 0 ? ` (about ${fmt(goal / streamsLeft)} per stream)` : ''}. Here is that in TTS monkeys.</p>` +
       `<div class="scroll"><table><tr><th>Command</th><th>Bits each</th><th>Needed if only this one</th></tr>${rows}</table></div>` +
       `<p class="guide"><b>Or a mix:</b> ${mix.join(' + ')} (rounded up).</p>`,
   );
